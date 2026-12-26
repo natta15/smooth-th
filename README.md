@@ -1,6 +1,11 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<h1 align="center">Smooth (Thai Edition — smooth-th)</h1>
+<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need — with full Thai language support and Task View virtual desktop switcher.</p>
+
+> **Fork notice (GPL-3.0):** This repository is a Thai-localised fork of [`fursonek/smooth`](https://github.com/fursonek/smooth), adding:
+> - **ภาษาไทยเต็มรูปแบบ (`th`)**: แปล UI ครบทั้งโปรแกรม, ตรวจจับภาษา Windows (`th-TH`) อัตโนมัติ, DirectWrite Thai word-breaking, และรองรับภาษาไทยใน QuickAdd (`หมอฟัน พรุ่งนี้ 15:30น.`, `จับเวลา 10 นาที`) และ Search
+> - **ปุ่ม Task View และป๊อปอัปสลับ Virtual Desktop**: ปุ่มไอคอน Task View ข้าง Start, ชี้เมาส์เพื่อแสดงการ์ด `เดสก์ท็อป 1`, `เดสก์ท็อป 2`, `+ สร้างใหม่` (ตรวจเดสก์ท็อปปัจจุบันแบบ real-time), เลื่อนล้อเมาส์หรือคลิกขวาเพื่อสลับ/สร้าง/ปิดเดสก์ท็อป
+> - **Auto-update ชี้มาที่ `nattasamphoangoen/smooth-th`** เพื่อให้การอัปเดตไม่ทับฟีเจอร์ภาษาไทยและ Task View
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -61,7 +66,7 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
+Colours follow the wallpaper. There is a dark and a light theme, English, Polish and Thai, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 
 | Keys | |
@@ -100,7 +105,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/nattasamphoangoen/smooth-th/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -144,7 +149,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/nattasamphoangoen/smooth-th/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
