@@ -1,4 +1,5 @@
 //! Small helpers shared by the other modules.
+use smooth_core::i18n::Locale;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
@@ -142,9 +143,18 @@ pub struct SystemLook {
     pub transparency: bool,
     pub animations: bool,
     pub h24: bool,
-    pub polish: bool,
+    pub locale: Locale,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
+}
+fn detect_locale(ui_lang: u16, locale_name: &str) -> Locale {
+    match ui_lang & 0x3ff {
+        0x15 => Locale::Pl,
+        0x1e => Locale::Th,
+        _ if locale_name.starts_with("pl") => Locale::Pl,
+        _ if locale_name.starts_with("th") => Locale::Th,
+        _ => Locale::En,
+    }
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -159,7 +169,7 @@ pub fn system_look() -> SystemLook {
             transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
-            polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            locale: detect_locale(windows::Win32::Globalization::GetUserDefaultUILanguage(), &text(&lang)),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }

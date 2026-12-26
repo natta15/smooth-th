@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -387,6 +387,25 @@ impl App {
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
+            }
+            Act::Desktop(d) => {
+                self.close(false);
+                self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
+                keys::desktop(d);
+            }
+            Act::SwitchDesktop(target) => {
+                self.close(false);
+                self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
+                let list = keys::list_desktops();
+                let cur = list.iter().position(|d| d.active).unwrap_or(0);
+                if target < list.len() {
+                    keys::switch_desktop(target as isize - cur as isize);
+                }
+            }
+            Act::CloseDesktop(target) => {
+                self.close(false);
+                self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
+                keys::close_desktop(target);
             }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {

@@ -15,6 +15,11 @@ const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// One virtual desktop card in the Task View hover popup.
+const DESKTOP_CARD: (f32, f32) = (168.0, 118.0);
+const DESKTOP_ADD_W: f32 = 96.0;
+const DESKTOP_PAD: f32 = 14.0;
+const DESKTOP_GAP: f32 = 10.0;
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
@@ -25,6 +30,18 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+        }
+        What::Desktops => {
+            let n = st.desktops.len().max(1);
+            if n <= 4 {
+                let w = DESKTOP_PAD * 2.0 + n as f32 * (DESKTOP_CARD.0 + DESKTOP_GAP) + DESKTOP_ADD_W;
+                (w.min(ctx.w - 24.0), DESKTOP_PAD * 2.0 + DESKTOP_CARD.1)
+            } else {
+                let rows = (n + 1).div_ceil(4) as f32;
+                let w = DESKTOP_PAD * 2.0 + 4.0 * DESKTOP_CARD.0 + 3.0 * DESKTOP_GAP;
+                let h = DESKTOP_PAD * 2.0 + rows * DESKTOP_CARD.1 + (rows - 1.0) * DESKTOP_GAP;
+                (w.min(ctx.w - 24.0), h.min(max))
+            }
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -58,6 +75,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Desktops => return desktops(ui),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);
@@ -178,7 +196,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
+    if smooth_core::i18n::decimal_comma() {
         s.replace('.', ",")
     } else {
         s
@@ -470,6 +488,67 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
+/// Virtual desktops popped up when pointing at Task View, plus a button to add one.
+fn desktops(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let fallback = [smooth_platform::keys::VirtualDesktop { id: String::new(), name: String::new(), active: true }];
+    let list = if st.desktops.is_empty() { &fallback[..] } else { &st.desktops[..] };
+    let n = list.len();
+    let single_row = n <= 4;
+    let step_x = DESKTOP_CARD.0 + DESKTOP_GAP;
+    let step_y = DESKTOP_CARD.1 + DESKTOP_GAP;
+    for (i, d) in list.iter().enumerate() {
+        let r = if single_row {
+            rect(DESKTOP_PAD + i as f32 * step_x, DESKTOP_PAD, DESKTOP_CARD.0, DESKTOP_CARD.1)
+        } else {
+            rect(DESKTOP_PAD + (i % 4) as f32 * step_x, DESKTOP_PAD + (i / 4) as f32 * step_y, DESKTOP_CARD.0, DESKTOP_CARD.1)
+        };
+        let label = if d.name.is_empty() { format!("{} {}", tr("Desktop"), i + 1) } else { d.name.clone() };
+        if d.active {
+            ui.p.fill(r, 14.0, c.accent.alpha(0.18));
+            ui.p.stroke(r.inset(0.75, 0.75), 14.0, 1.5, c.accent);
+        } else {
+            ui.p.fill(r, 14.0, c.card);
+        }
+        ui.spot(r, &label, 14.0, Act::SwitchDesktop(i)).role = Role::Radio(d.active);
+        let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 26.0);
+        if n > 1 {
+            let x = h.cut_right(24.0);
+            ui.icon_button(x.center(22.0, 22.0), g::CLOSE, &format!("{} {}", tr("Close"), label), Act::CloseDesktop(i));
+        }
+        ui.text(&label, h, 12.5, if d.active { 600 } else { 400 }, if d.active { c.text } else { c.dim });
+        let shot = rect(r.x + 8.0, r.y + 32.0, r.w - 16.0, r.h - 40.0);
+        match &st.wallpaper {
+            Some(b) => {
+                ui.p.image(b, shot, 8.0, if d.active { 1.0 } else { 0.72 });
+                if !d.active {
+                    ui.p.fill(shot, 8.0, c.solid.alpha(0.28));
+                }
+            }
+            None => {
+                if d.active {
+                    ui.p.fill_gradient(shot, 8.0, &[(0.0, c.accent.alpha(0.28)), (1.0, c.accent.alpha(0.10))], true);
+                } else {
+                    ui.p.fill(shot, 8.0, c.well);
+                }
+            }
+        }
+        let badge = shot.center(28.0, 28.0);
+        ui.p.fill(badge, 14.0, if d.active { c.accent } else { c.solid.alpha(0.76) });
+        ui.center(&(i + 1).to_string(), badge, 13.0, 600, if d.active { c.on_accent } else { c.text });
+    }
+    let add = if single_row {
+        rect(DESKTOP_PAD + n as f32 * step_x, DESKTOP_PAD, DESKTOP_ADD_W, DESKTOP_CARD.1)
+    } else {
+        rect(DESKTOP_PAD + (n % 4) as f32 * step_x, DESKTOP_PAD + (n / 4) as f32 * step_y, DESKTOP_CARD.0, DESKTOP_CARD.1)
+    };
+    ui.p.fill(add, 14.0, c.card);
+    ui.p.stroke(add.inset(0.5, 0.5), 14.0, 1.0, c.line);
+    ui.spot(add, tr("New desktop"), 14.0, Act::Desktop(smooth_platform::keys::Desktop::New));
+    ui.p.icon(g::ADD, rect(add.x, add.cy() - 24.0, add.w, 26.0), 20.0, c.text);
+    ui.center(tr("New"), rect(add.x + 6.0, add.cy() + 4.0, add.w - 12.0, 20.0), 12.0, 400, c.dim);
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
@@ -555,7 +634,8 @@ mod tests {
     use super::*;
 
     fn example() -> State {
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st =
+            State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, locale: smooth_core::i18n::Locale::En, accent: None });
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
@@ -615,5 +695,20 @@ mod tests {
         st.cfg.home.media = true;
         ctx.h = 300.0;
         assert_eq!(size(&st, ctx, &what).1, 210.0);
+    }
+
+    #[test]
+    fn desktops_flyout_grows_with_each_desktop_and_wraps_past_four() {
+        let mut st = example();
+        let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
+        let d = |active| smooth_platform::keys::VirtualDesktop { id: String::new(), name: String::new(), active };
+        st.desktops = vec![d(true), d(false)];
+        let two = size(&st, ctx, &What::Desktops);
+        st.desktops.push(d(false));
+        let three = size(&st, ctx, &What::Desktops);
+        assert!(three.0 > two.0 && three.1 == two.1);
+        st.desktops.extend([d(false), d(false)]);
+        let five = size(&st, ctx, &What::Desktops);
+        assert!(five.1 > three.1);
     }
 }
