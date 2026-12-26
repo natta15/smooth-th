@@ -140,6 +140,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// Two overlapping desktops: Windows Task View.
+    TaskView,
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -147,7 +149,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark, Drawn::Mark) | (Drawn::TaskView, Drawn::TaskView) => true,
             _ => false,
         }
     }
@@ -400,6 +402,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
         }
+        // Two overlapping desktops, matching Windows 11's Task View icon.
+        Drawn::TaskView => {
+            let (w, h, rad) = (r.w * 0.50, r.h * 0.44, (r.h * 0.11).max(2.0));
+            let back = rect(r.cx() - r.w * 0.36, r.cy() - r.h * 0.08, w, h);
+            let front = rect(r.cx() - r.w * 0.14, r.cy() - r.h * 0.36, w, h);
+            p.fill(front, rad, c.text.alpha(0.94));
+            p.fill(back, rad, c.dim.mix(c.text, 0.15).alpha(0.58));
+            p.stroke(back, rad, 1.0, c.text.alpha(0.28));
+        }
     }
 }
 
@@ -413,5 +424,5 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::polish() { s.replace('.', ",") } else { s })
+    format!("{} {u}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }

@@ -108,6 +108,18 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
+        Menu::TaskView => {
+            use smooth_platform::keys::Desktop;
+            vec![
+                i(g::WINDOW, tr("Open Task View"), Act::Desktop(Desktop::TaskView)),
+                None,
+                i(g::LEFT, tr("Previous desktop"), Act::Desktop(Desktop::Prev)),
+                i(g::RIGHT, tr("Next desktop"), Act::Desktop(Desktop::Next)),
+                None,
+                i(g::ADD, tr("New desktop"), Act::Desktop(Desktop::New)),
+                bad(g::CLOSE, tr("Close desktop"), Act::Desktop(Desktop::Close)),
+            ]
+        }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];

@@ -270,25 +270,33 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
+        let task_view = matches!(spot, Some((Act::Desktop(smooth_platform::keys::Desktop::TaskView), _))) && matches!(hit, Some((_, Slot::Bar(_), _)));
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
-            match (&windows, self.panel()) {
-                (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
-                // From one app to the next without waiting.
-                (Some(_), Some(What::Windows(_))) => {
+            match (task_view, &windows, self.panel()) {
+                (true, _, Some(What::Desktops)) => self.cancel(Tick::Unhover),
+                (true, _, Some(What::Windows(_))) => {
+                    self.cancel(Tick::Unhover);
+                    self.after(Tick::Tip, 60);
+                }
+                (_, Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
+                // From one app (or Task View) to the next without waiting.
+                (_, Some(_), Some(What::Windows(_) | What::Desktops)) => {
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, 60);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
-            if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+            if !task_view && windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
+        } else if self.shown.panel.is_none() && task_view {
+            self.after(Tick::Tip, if calling { 1000 } else { 200 });
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
@@ -311,6 +319,12 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        if matches!((&s.act, slot), (Act::Desktop(smooth_platform::keys::Desktop::TaskView), Slot::Bar(_))) {
+            if self.soft || self.shown.panel.is_none() {
+                self.open_soft(What::Desktops, mon, r);
+            }
+            return;
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -597,7 +611,19 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].point(x, y);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if let Some((spot, _)) = place.and_then(|p| self.screens[n].spot(slot, p)) {
+            if matches!(spot.act, Act::Desktop(smooth_platform::keys::Desktop::TaskView)) {
+                self.turned += delta;
+                if self.turned.abs() >= 120 {
+                    let d = if self.turned > 0 { smooth_platform::keys::Desktop::Prev } else { smooth_platform::keys::Desktop::Next };
+                    self.turned = 0;
+                    self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
+                    smooth_platform::keys::desktop(d);
+                }
+                return;
+            }
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.

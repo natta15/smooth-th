@@ -1071,11 +1071,13 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set(match cfg.general.language {
+            Lang::Auto => sys.locale,
+            Lang::En => smooth_core::i18n::Locale::En,
+            Lang::Pl => smooth_core::i18n::Locale::Pl,
+            Lang::Th => smooth_core::i18n::Locale::Th,
         });
+        self.gfx.shared.set_locale(smooth_core::i18n::bcp47());
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
@@ -1476,7 +1478,7 @@ impl App {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::Desktops => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
@@ -1519,6 +1521,9 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if what == What::Desktops {
+            self.st.desktops = keys::list_desktops();
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;

@@ -3,10 +3,15 @@
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +34,25 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+}
+
+/// Virtual desktop shortcuts handed back to Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    TaskView,
+    Prev,
+    Next,
+    New,
+    Close,
+}
+
+/// One Windows virtual desktop read from the user's Explorer registry key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VirtualDesktop {
+    pub id: String,
+    /// Custom name set by the user, or empty for the default numbered label.
+    pub name: String,
+    pub active: bool,
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -226,8 +250,255 @@ fn mask_key() {
     }
 }
 
+fn press_ext(v: VIRTUAL_KEY, up: bool, ext: bool) -> INPUT {
+    let mut flags = KEYBD_EVENT_FLAGS(0);
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    if ext {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
+}
+
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
-    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
+    press_ext(v, up, false)
+}
+fn is_task_view_open() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(fg, &mut buf) as usize;
+        let cls = String::from_utf16_lossy(&buf[..n]);
+        cls == "XamlExplorerHostIslandWindow" || cls == "MultitaskingViewFrame"
+    }
+}
+
+/// Ask Explorer's own Task View button to toggle via UI Automation, matching a mouse click on the
+/// Windows taskbar (no keyboard-focus rectangle around Desktop 1). Returns `true` only once Task
+/// View is confirmed open, so the caller can safely fall back to `Win+Tab` otherwise.
+fn toggle_explorer_task_view() -> bool {
+    unsafe {
+        let Some(bar) = crate::taskbar::explorer_bars().into_iter().next() else { return false };
+        let uninit = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let opened = (|| -> windows::core::Result<bool> {
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
+            let root = uia.ElementFromHandle(bar)?;
+            let cond = uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("TaskViewButton"))?;
+            let btn = root.FindFirst(TreeScope_Descendants, &cond)?;
+            if let Ok(toggle) = btn.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                let before = toggle.CurrentToggleState().ok();
+                toggle.Toggle()?;
+                for _ in 0..9 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    if is_task_view_open() || toggle.CurrentToggleState().ok() != before {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            if let Ok(invoke) = btn.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                invoke.Invoke()?;
+                for _ in 0..9 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    if is_task_view_open() {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        })()
+        .unwrap_or(false);
+        if uninit {
+            CoUninitialize();
+        }
+        opened
+    }
+}
+
+/// Trigger Windows' own Task View or virtual desktop shortcuts without re-entering our hook.
+pub fn desktop(d: Desktop) {
+    if d == Desktop::TaskView {
+        crate::util::thread("task-view", || {
+            if !toggle_explorer_task_view() {
+                let seq = [press_ext(VK_LWIN, false, true), press(VK_TAB, false), press(VK_TAB, true), press_ext(VK_LWIN, true, true)];
+                unsafe {
+                    SendInput(&seq, size_of::<INPUT>() as i32);
+                }
+            }
+        });
+        return;
+    }
+    let seq: &[INPUT] = match d {
+        Desktop::TaskView => unreachable!(),
+        Desktop::Prev => {
+            &[press(VK_LCONTROL, false), press_ext(VK_LWIN, false, true), press_ext(VK_LEFT, false, true), press_ext(VK_LEFT, true, true), press_ext(VK_LWIN, true, true), press(VK_LCONTROL, true)]
+        }
+        Desktop::Next => {
+            &[press(VK_LCONTROL, false), press_ext(VK_LWIN, false, true), press_ext(VK_RIGHT, false, true), press_ext(VK_RIGHT, true, true), press_ext(VK_LWIN, true, true), press(VK_LCONTROL, true)]
+        }
+        Desktop::New => &[press(VK_LCONTROL, false), press_ext(VK_LWIN, false, true), press(VK_D, false), press(VK_D, true), press_ext(VK_LWIN, true, true), press(VK_LCONTROL, true)],
+        Desktop::Close => &[press(VK_LCONTROL, false), press_ext(VK_LWIN, false, true), press(VK_F4, false), press(VK_F4, true), press_ext(VK_LWIN, true, true), press(VK_LCONTROL, true)],
+    };
+    unsafe {
+        SendInput(seq, size_of::<INPUT>() as i32);
+    }
+}
+
+fn parse_guids(bytes: &[u8]) -> Vec<[u8; 16]> {
+    bytes.as_chunks::<16>().0.to_vec()
+}
+
+fn guid_bytes(g: windows::core::GUID) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0..4].copy_from_slice(&g.data1.to_le_bytes());
+    b[4..6].copy_from_slice(&g.data2.to_le_bytes());
+    b[6..8].copy_from_slice(&g.data3.to_le_bytes());
+    b[8..16].copy_from_slice(&g.data4);
+    b
+}
+
+fn format_guid(b: &[u8; 16]) -> String {
+    let d1 = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let d2 = u16::from_le_bytes([b[4], b[5]]);
+    let d3 = u16::from_le_bytes([b[6], b[7]]);
+    format!("{{{d1:08X}-{d2:04X}-{d3:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}", b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])
+}
+
+/// Choose the active desktop index from live COM observations and the registry fallback.
+fn resolve_active(ids: &[[u8; 16]], live_active: Option<[u8; 16]>, inactive: &[[u8; 16]], reg_cur: Option<&[u8]>) -> usize {
+    if let Some(id) = live_active {
+        if let Some(i) = ids.iter().position(|x| *x == id) {
+            return i;
+        }
+    }
+    if let Some(cur) = reg_cur {
+        if let Some(i) = ids.iter().position(|x| x.as_slice() == cur) {
+            if !inactive.contains(&ids[i]) {
+                return i;
+            }
+        }
+    }
+    ids.iter().position(|x| !inactive.contains(x)).unwrap_or(0)
+}
+
+/// Ask Windows' public `IVirtualDesktopManager` which desktops own visible windows on or off the active desktop.
+fn probe_desktops(ids: &[[u8; 16]]) -> (Option<[u8; 16]>, Vec<[u8; 16]>) {
+    unsafe extern "system" fn collect(h: HWND, p: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(h).as_bool() && (GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0) == 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if pid != GetCurrentProcessId() {
+                    (*(p.0 as *mut Vec<HWND>)).push(h);
+                }
+            }
+        }
+        BOOL(1)
+    }
+    let mut active = None;
+    let mut inactive = Vec::new();
+    unsafe {
+        let uninit = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        if let Ok(vdm) = CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
+            let mut hwnds = Vec::new();
+            let fg = GetForegroundWindow();
+            if !fg.0.is_null() {
+                hwnds.push(fg);
+            }
+            let _ = EnumWindows(Some(collect), LPARAM(&mut hwnds as *mut _ as isize));
+            for h in hwnds {
+                let Ok(g) = vdm.GetWindowDesktopId(h) else { continue };
+                if g == windows::core::GUID::zeroed() {
+                    continue;
+                }
+                let b = guid_bytes(g);
+                if !ids.contains(&b) {
+                    continue;
+                }
+                if let Ok(on_cur) = vdm.IsWindowOnCurrentVirtualDesktop(h) {
+                    if on_cur.as_bool() {
+                        active = Some(b);
+                        break;
+                    } else if !inactive.contains(&b) {
+                        inactive.push(b);
+                    }
+                }
+            }
+        }
+        if uninit {
+            CoUninitialize();
+        }
+    }
+    (active, inactive)
+}
+
+/// All virtual desktops in order, with whichever one is currently active.
+pub fn list_desktops() -> Vec<VirtualDesktop> {
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const BASE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
+    let ids = crate::util::reg_bytes(HKEY_CURRENT_USER, BASE, "VirtualDesktopIDs").map(|b| parse_guids(&b)).unwrap_or_default();
+    if ids.is_empty() {
+        return vec![VirtualDesktop { id: String::new(), name: String::new(), active: true }];
+    }
+    let cur = crate::util::reg_bytes(HKEY_CURRENT_USER, BASE, "CurrentVirtualDesktop").filter(|b| b.len() == 16);
+    let (live_active, inactive) = probe_desktops(&ids);
+    let active_idx = resolve_active(&ids, live_active, &inactive, cur.as_deref());
+    ids.iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let id = format_guid(g);
+            let name = crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"{BASE}\Desktops\{id}"), "Name").unwrap_or_default().trim().to_string();
+            VirtualDesktop { id, name, active: i == active_idx }
+        })
+        .collect()
+}
+
+/// Move `steps` virtual desktops to the right (positive) or left (negative) without blocking the UI thread.
+pub fn switch_desktop(steps: isize) {
+    if steps == 0 {
+        return;
+    }
+    let dir = if steps > 0 { Desktop::Next } else { Desktop::Prev };
+    let count = steps.unsigned_abs();
+    if count == 1 {
+        desktop(dir);
+        return;
+    }
+    crate::util::thread("desktop", move || {
+        for i in 0..count {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            desktop(dir);
+        }
+    });
+}
+
+/// Switch to `target` (if needed) and close that virtual desktop.
+pub fn close_desktop(target: usize) {
+    crate::util::thread("desktop-close", move || {
+        let list = list_desktops();
+        if list.len() <= 1 || target >= list.len() {
+            return;
+        }
+        let cur = list.iter().position(|d| d.active).unwrap_or(0);
+        let diff = target as isize - cur as isize;
+        let dir = if diff > 0 { Desktop::Next } else { Desktop::Prev };
+        for i in 0..diff.unsigned_abs() {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            desktop(dir);
+        }
+        if diff != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(90));
+        }
+        desktop(Desktop::Close);
+    });
 }
 /// Press Ctrl+V for the user.
 pub fn paste() {
@@ -411,5 +682,22 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn virtual_desktop_guids_decode_in_windows_order() {
+        let a: [u8; 16] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10];
+        let b: [u8; 16] = [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20];
+        assert_eq!(format_guid(&a), "{04030201-0605-0807-090A-0B0C0D0E0F10}");
+        let mut two = Vec::from(a);
+        two.extend_from_slice(&b);
+        two.push(0xff); // trailing stray byte ignored
+        assert_eq!(parse_guids(&two).len(), 2);
+        let ids = [a, b];
+        // Live COM wins over a stale registry value.
+        assert_eq!(resolve_active(&ids, Some(b), &[], Some(&a)), 1);
+        // Empty Desktop 2 with stale registry still pointing at inactive Desktop 1 picks Desktop 2.
+        assert_eq!(resolve_active(&ids, None, &[a], Some(&a)), 1);
+        // Fresh registry works when no windows rule it out.
+        assert_eq!(resolve_active(&ids, None, &[], Some(&b)), 1);
     }
 }

@@ -10,28 +10,34 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "จันทร์", "วันจันทร์", "จ."],
+    &["tuesday", "tue", "wtorek", "wt", "อังคาร", "วันอังคาร", "อ."],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "พุธ", "วันพุธ", "พ."],
+    &["thursday", "thu", "czwartek", "czw", "พฤหัส", "พฤหัสบดี", "วันพฤหัส", "วันพฤหัสบดี", "พฤ."],
+    &["friday", "fri", "piątek", "piatek", "pt", "ศุกร์", "วันศุกร์", "ศ."],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "เสาร์", "วันเสาร์", "ส."],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "อาทิตย์", "วันอาทิตย์", "อา."],
 ];
+
+fn is_thai_mark(c: char) -> bool {
+    matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')
+}
 
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
-    let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
-        (b.to_string(), Some(true))
+    let (body, pm, bare_hour) = if let Some(b) = t.strip_suffix("pm") {
+        (b.to_string(), Some(true), true)
     } else if let Some(b) = t.strip_suffix("am") {
-        (b.to_string(), Some(false))
+        (b.to_string(), Some(false), true)
+    } else if let Some(b) = t.strip_suffix("น.").or_else(|| t.strip_suffix('น')) {
+        (b.to_string(), None, true)
     } else {
-        (t, None)
+        (t, None, false)
     };
     let (h, m) = match body.split_once([':', '.']) {
         Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
         Some(_) => return None,
-        None if pm.is_some() => (body.parse().ok()?, 0),
+        None if bare_hour => (body.parse().ok()?, 0),
         None => return None,
     };
     let h = match pm {
@@ -70,9 +76,9 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         }
         if day == today {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "today" | "dzisiaj" | "dziś" | "dzis" | "วันนี้" => Some(today),
+                "tomorrow" | "jutro" | "พรุ่งนี้" => Some(today.add(1)),
+                "pojutrze" | "มะรืน" | "มะรืนนี้" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -91,7 +97,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@", "ตอน", "เวลา", "วัน"].contains(&w.to_lowercase().as_str())) {
         words.pop();
     }
 }
@@ -113,9 +119,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "ชม" | "ชั่วโมง" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "น" | "นาที" => 60,
+            "s" | "sec" | "secs" | "sek" | "วิ" | "วินาที" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -136,7 +142,7 @@ pub fn duration(text: &str) -> Option<i64> {
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
             // "1.5h", or "2,5 min" the way it is written in Polish.
             num.push(c);
-        } else if c.is_alphabetic() {
+        } else if c.is_alphabetic() || is_thai_mark(c) {
             unit.push(c);
         }
     }
@@ -157,6 +163,8 @@ mod tests {
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("หมอฟัน พรุ่งนี้ เวลา 15:30น."), Some(("หมอฟัน".into(), t.add(1), Some(930))));
+        assert_eq!(p("ประชุม วันศุกร์ 10น."), Some(("ประชุม".into(), t.add(1), Some(600))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
@@ -179,6 +187,10 @@ mod tests {
             ("0.5 h 10m", 2400),
             ("1..5h", 0),
             ("1.5", 0),
+            ("10 นาที", 600),
+            ("1 ชั่วโมง 30 นาที", 5400),
+            ("1.5 ชม.", 5400),
+            ("45 วินาที", 45),
         ] {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
