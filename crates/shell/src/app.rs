@@ -140,6 +140,8 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    /// Show a one-time confirmation toast right after `--install`.
+    pub installed_notice: bool,
 }
 
 pub struct App {
@@ -245,6 +247,8 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.installed = crate::install::installed();
+        st.is_installed_copy = crate::install::is_installed_copy();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -316,6 +320,13 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        if !run.trial && a.st.cfg.general.replace_taskbar {
+            // If started at logon right alongside Explorer, cover the taskbar once Explorer finishes laying out.
+            a.after(Tick::Cover, 2000);
+        }
+        if run.installed_notice {
+            a.say(tr("Smooth is installed"), tr("Starts automatically when you sign in to Windows"));
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -478,15 +489,25 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        // The second hand: a running timer, or a song that is being looked at.
+        // The second hand: a running timer, seconds on the clock, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
+        let mut second = None::<u64>;
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
-            self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
+            second = Some(if ms > 990 || left.is_zero() { 1 } else { ms });
+        }
+        if (bar || home) && self.st.cfg.general.show_seconds {
+            let ms = util::next_second_ms();
+            second = Some(second.map_or(ms, |s| s.min(ms)));
         } else if home && playing {
-            self.after(Tick::Second, 1000);
+            second = Some(second.map_or(1000, |s| s.min(1000)));
+        }
+        if let Some(ms) = second {
+            self.after(Tick::Second, ms);
+        } else {
+            self.cancel(Tick::Second);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -519,10 +540,24 @@ impl App {
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
-                if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
-                    self.timer_done();
+                let mut dirty = 0;
+                if self.st.cfg.general.show_seconds {
+                    self.st.now = util::local_now();
+                    dirty |= topic::CLOCK;
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                if self.st.timer.is_some() {
+                    if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
+                        self.timer_done();
+                    }
+                    dirty |= topic::TIMER;
+                }
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) && self.st.track.as_ref().is_some_and(|t| t.playing) {
+                    dirty |= topic::MEDIA;
+                }
+                self.dirty |= dirty;
+                if dirty == 0 {
+                    self.demand();
+                }
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1990,6 +2025,10 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
+        }
+        if was.general.show_seconds != now.general.show_seconds {
+            self.st.now = util::local_now();
+            self.cancel(Tick::Second);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

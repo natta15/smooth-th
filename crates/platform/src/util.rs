@@ -45,6 +45,12 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// The current user's Desktop folder (respecting OneDrive / folder redirection).
+pub fn desktop_dir() -> PathBuf {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Desktop"))
+}
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -63,6 +69,11 @@ pub fn to_local(utc: i64) -> i64 {
 }
 pub fn local_now() -> i64 {
     to_local(now())
+}
+/// Milliseconds until the next whole wall-clock second (with a small margin so `local_now()` has ticked).
+pub fn next_second_ms() -> u64 {
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_millis() as u64);
+    (1000 - ms) + 20
 }
 
 pub fn reg_u32(root: HKEY, path: &str, name: &str) -> Option<u32> {

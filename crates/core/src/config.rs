@@ -144,6 +144,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub show_seconds: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -299,6 +300,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            show_seconds: true,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -527,5 +529,7 @@ mod tests {
         assert_eq!(Config::parse("[general]\nlanguage = \"th\"\n").general.language, Lang::Th);
         assert!(Config::default().bar.task_view);
         assert!(!Config::parse("[bar]\ntask_view = false\n").bar.task_view);
+        assert!(Config::default().general.show_seconds);
+        assert!(!Config::parse("[general]\nshow_seconds = false\n").general.show_seconds);
     }
 }

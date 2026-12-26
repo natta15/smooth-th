@@ -123,7 +123,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
 }
 
-fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
+fn small<'a>(ui: &'a mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) -> &'a mut Spot {
     let c = ui.c;
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
@@ -133,6 +133,7 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
+    s
 }
 
 pub fn mode_name(m: Mode) -> &'static str {
@@ -244,10 +245,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
 
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let focus = st.timer.as_ref().is_some_and(|t| t.focus);
+    let hotspot = st.net.hotspot == Some(true);
     let tiles: [(char, &str, Option<bool>, Act); 8] = [
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
-        (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
+        (g::HOTSPOT, tr("Hotspot"), Some(hotspot), Act::Hotspot(!hotspot)),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
@@ -262,7 +263,14 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     for _ in 0..2 {
         for r in a.cut_top(66.0).columns(4, 8.0) {
             if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
+                let is_hotspot = gl == g::HOTSPOT;
+                let s = small(ui, r, gl, l, on, act);
+                if is_hotspot {
+                    s.alt = Act::Url("ms-settings:network-mobilehotspot".into());
+                    if !st.net.hotspot_ssid.is_empty() {
+                        s.tip = Some(st.net.hotspot_ssid.clone());
+                    }
+                }
             }
         }
         a.cut_top(8.0);

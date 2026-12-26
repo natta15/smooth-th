@@ -32,7 +32,7 @@ const HELP: &str = "smooth [option]
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
-  --install     copy to your programs, with a shortcut
+  --install     copy to your programs, with shortcuts and autostart
   --uninstall   remove that copy
   --version";
 
@@ -54,9 +54,17 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set(util::system_look().locale);
+    let look = util::system_look();
+    let lang = smooth_core::config::Config::load(&util::data_dir().join("config.toml")).general.language;
+    smooth_core::i18n::set(match lang {
+        smooth_core::config::Lang::Auto => look.locale,
+        smooth_core::config::Lang::En => smooth_core::i18n::Locale::En,
+        smooth_core::config::Lang::Pl => smooth_core::i18n::Locale::Pl,
+        smooth_core::config::Lang::Th => smooth_core::i18n::Locale::Th,
+    });
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" if install::is_installer_name(&std::env::current_exe().unwrap_or_default()) => end(install::install_prompt()),
+        "" | "--try" | "--installed" => run(first == "--try", first == "--installed"),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -86,7 +94,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, installed_notice: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -98,7 +106,7 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, installed_notice };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);

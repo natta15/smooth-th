@@ -14,7 +14,7 @@ use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Done = windows::core::Result<()>;
@@ -23,6 +23,7 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
+const TASK: &str = "Smooth";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -31,15 +32,122 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
+fn task_user() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    match std::env::var("USERDOMAIN") {
+        Ok(dom) if !dom.is_empty() && !user.is_empty() => format!("{dom}\\{user}"),
+        _ => user,
+    }
+}
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out += "&amp;",
+            '<' => out += "&lt;",
+            '>' => out += "&gt;",
+            '"' => out += "&quot;",
+            '\'' => out += "&apos;",
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+fn task_xml(target: &Path, user: &str) -> String {
+    let exe = xml_escape(&target.to_string_lossy());
+    let uid = if user.is_empty() { String::new() } else { format!("<UserId>{}</UserId>", xml_escape(user)) };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
+         <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
+           <Triggers>\r\n\
+             <LogonTrigger>\r\n\
+               <Enabled>true</Enabled>\r\n\
+               {uid}\r\n\
+               <Delay>PT0S</Delay>\r\n\
+             </LogonTrigger>\r\n\
+           </Triggers>\r\n\
+           <Principals>\r\n\
+             <Principal id=\"Author\">\r\n\
+               {uid}\r\n\
+               <LogonType>InteractiveToken</LogonType>\r\n\
+               <RunLevel>LeastPrivilege</RunLevel>\r\n\
+             </Principal>\r\n\
+           </Principals>\r\n\
+           <Settings>\r\n\
+             <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n\
+             <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n\
+             <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n\
+             <AllowHardTerminate>false</AllowHardTerminate>\r\n\
+             <StartWhenAvailable>true</StartWhenAvailable>\r\n\
+             <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n\
+             <Priority>4</Priority>\r\n\
+           </Settings>\r\n\
+           <Actions Context=\"Author\">\r\n\
+             <Exec>\r\n\
+               <Command>{exe}</Command>\r\n\
+             </Exec>\r\n\
+           </Actions>\r\n\
+         </Task>\r\n"
+    )
+}
+/// Register an immediate logon task so Smooth starts at sign-in without Explorer's ~30-60s `Run` queue delay.
+fn task_set(target: &Path) -> bool {
+    let xml = task_xml(target, &task_user());
+    let mut bytes = Vec::with_capacity(2 + xml.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for u in xml.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    let tmp = std::env::temp_dir().join(format!("smooth-task-{}.xml", std::process::id()));
+    if std::fs::write(&tmp, &bytes).is_err() {
+        return false;
+    }
+    let ok = Command::new("schtasks.exe")
+        .args(["/Create", "/TN", TASK, "/XML"])
+        .arg(&tmp)
+        .arg("/F")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .status()
+        .is_ok_and(|s| s.success());
+    let _ = std::fs::remove_file(&tmp);
+    ok
+}
+fn task_exists() -> bool {
+    let Ok(out) = Command::new("schtasks.exe").args(["/Query", "/TN", TASK, "/XML"]).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    !text.contains("<Enabled>false</Enabled>")
+}
+fn task_remove() {
+    let _ = Command::new("schtasks.exe").args(["/Delete", "/TN", TASK, "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).status();
+}
+
 pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    task_exists() || (!off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some())
 }
 pub fn set_autostart(on: bool) -> Done {
+    set_autostart_for(&exe(), on)
+}
+fn set_autostart_for(target: &Path, on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        if task_set(target) {
+            // Avoid launching a second copy later via Explorer's delayed Run queue.
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+            Ok(())
+        } else {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", target.display()))
+        }
     } else {
+        task_remove();
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
     }
@@ -54,10 +162,47 @@ fn home() -> PathBuf {
 fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
 }
+fn desktop_shortcut() -> PathBuf {
+    util::desktop_dir().join("Smooth.lnk")
+}
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+pub fn installed() -> bool {
+    home().join("smooth.exe").exists()
+}
+pub fn is_installed_copy() -> bool {
+    same_path(&exe(), &home().join("smooth.exe"))
+}
+/// True when this standalone copy is named like an installer (e.g. `smooth-th-install.exe` or `Smooth-Setup.exe`).
+pub fn is_installer_name(path: &Path) -> bool {
+    if same_path(path, &home().join("smooth.exe")) {
+        return false;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    stem.contains("install") || stem.contains("setup")
+}
+/// Interactive confirmation when the user double-clicks a standalone installer copy.
+pub fn install_prompt() -> Done {
+    let title = format!("{} {}", APP, env!("CARGO_PKG_VERSION"));
+    let body = format!("{}\n\n{}", tr("Install Smooth {} on this computer?").replace("{}", env!("CARGO_PKG_VERSION")), tr("Copies Smooth to your programs, adds shortcuts and starts with Windows"),);
+    let ok = unsafe { MessageBoxW(None, &HSTRING::from(body), &HSTRING::from(title), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) };
+    if ok != IDYES {
+        return Ok(());
+    }
+    install()
+}
+/// Launch a detached copy of this executable with a single CLI flag (`--install` or `--uninstall`).
+pub fn run_self(flag: &str) -> Done {
+    Command::new(exe()).arg(flag).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags((CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS).0).spawn().map_err(wrong)?;
+    Ok(())
+}
 
-/// Ask the running copy to leave, and wait until its file is free.
+/// Ask the running copy to leave, and wait until its process exits and file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(10));
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -67,18 +212,20 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
-/// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
+/// Copy this program to the user's programs, with shortcuts, autostart and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
-    if from != to {
+    let copy_needed = !same_path(&from, &to);
+    if copy_needed {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    let _ = apps::write_link(&desktop_shortcut(), &path, "", tr("A shell for Windows 11"));
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -93,12 +240,10 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
-    if from != to {
-        // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
-        }
-        Command::new(&to).spawn().map_err(wrong)?;
+    // Start immediately on Windows sign-in pointing to the installed copy until turned off or uninstalled.
+    set_autostart_for(&to, true)?;
+    if copy_needed {
+        Command::new(&to).arg("--installed").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags((CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS).0).spawn().map_err(wrong)?;
     }
     Ok(())
 }
@@ -106,7 +251,7 @@ pub fn install() -> Done {
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
     let to = home().join("smooth.exe");
-    if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
+    if !same_path(&exe(), &to) || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
@@ -121,13 +266,16 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("smooth.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(10));
+    }
     taskbar::restore();
     let _ = claude_undo();
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
-    if exe() == to {
+    let _ = std::fs::remove_file(desktop_shortcut());
+    let self_installed = same_path(&exe(), &to);
+    if self_installed {
         crate::update::clean();
     }
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
@@ -137,7 +285,7 @@ pub fn uninstall() -> Done {
         let _ = std::fs::remove_dir_all(util::data_dir());
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
-    if exe() == to {
+    if self_installed {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
         let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
@@ -275,4 +423,25 @@ pub fn claude_line() {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }
     println!("{out}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn logon_task_xml_escapes_and_uses_zero_delay() {
+        let xml = task_xml(Path::new(r"C:\Users\A&B\AppData\Local\Programs\Smooth\smooth.exe"), r"CORP\a<b");
+        assert!(xml.contains("<Delay>PT0S</Delay>"));
+        assert!(xml.contains("<Priority>4</Priority>"));
+        assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
+        assert!(xml.contains("<Command>C:\\Users\\A&amp;B\\AppData\\Local\\Programs\\Smooth\\smooth.exe</Command>"));
+        assert!(xml.contains("<UserId>CORP\\a&lt;b</UserId>"));
+    }
+    #[test]
+    fn installer_filename_detection() {
+        assert!(!is_installer_name(Path::new(r"D:\Test\smooth\smooth.exe")));
+        assert!(!is_installer_name(&home().join("smooth.exe")));
+        assert!(is_installer_name(Path::new(r"D:\Test\smooth\smooth-th-install\smooth-th-install.exe")));
+        assert!(is_installer_name(Path::new(r"C:\Downloads\Smooth-Setup-0.5.0.exe")));
+    }
 }

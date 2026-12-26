@@ -7,6 +7,7 @@ use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
+use windows::Networking::NetworkOperators::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 
@@ -38,6 +39,8 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    pub hotspot: Option<bool>,
+    pub hotspot_ssid: String,
     pub networks: Vec<Wifi>,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
@@ -52,6 +55,7 @@ pub enum Cmd {
     Scan,
     WifiPower(bool),
     BluetoothPower(bool),
+    Hotspot(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left.
     Check(String, u8),
@@ -66,6 +70,28 @@ fn power(kind: RadioKind, on: bool) {
     if let Some(r) = radio(kind) {
         let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
     }
+}
+
+fn hotspot_manager() -> Option<NetworkOperatorTetheringManager> {
+    let p = NetworkInformation::GetInternetConnectionProfile().ok()?;
+    NetworkOperatorTetheringManager::CreateFromConnectionProfile(&p).ok()
+}
+fn hotspot_info() -> (Option<bool>, String, bool) {
+    let Some(mgr) = hotspot_manager() else {
+        return (None, String::new(), false);
+    };
+    let ssid = mgr.GetCurrentAccessPointConfiguration().and_then(|c| c.Ssid()).map(|s| s.to_string()).unwrap_or_default();
+    match mgr.TetheringOperationalState().ok() {
+        Some(TetheringOperationalState::On) => (Some(true), ssid, false),
+        Some(TetheringOperationalState::Off) => (Some(false), ssid, false),
+        Some(TetheringOperationalState::InTransition) => (None, ssid, true),
+        _ => (None, ssid, false),
+    }
+}
+fn set_hotspot(on: bool) {
+    let Some(mgr) = hotspot_manager() else { return };
+    let op = if on { mgr.StartTetheringAsync() } else { mgr.StopTetheringAsync() };
+    let _ = op.and_then(|a| a.join());
 }
 
 fn status(n: &mut Net) {
@@ -267,6 +293,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             match cmd {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::Hotspot(on) => {
+                    set_hotspot(on);
+                    later(&own, 1200, Cmd::Refresh);
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
@@ -299,6 +329,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             status(&mut net);
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            let (hs, ssid, busy) = hotspot_info();
+            if busy {
+                later(&own, 1000, Cmd::Refresh);
+            } else {
+                net.hotspot = hs;
+            }
+            net.hotspot_ssid = ssid;
             if scan {
                 if let Some(w) = Wlan::open() {
                     unsafe { WlanScan(w.handle, &w.interface, None, None, None) };

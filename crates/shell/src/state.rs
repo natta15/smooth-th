@@ -201,6 +201,7 @@ pub enum Act {
     CloseDesktop(usize),
     Wifi(bool),
     Bluetooth(bool),
+    Hotspot(bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -219,6 +220,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    InstallSelf,
+    UninstallSelf,
     ClaudeSetup,
     /// Ask for a new version now.
     LookForUpdate,
@@ -428,6 +431,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub installed: bool,
+    pub is_installed_copy: bool,
 }
 
 impl State {
@@ -509,6 +514,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            installed: false,
+            is_installed_copy: false,
         }
     }
     pub fn today(&self) -> Date {
@@ -524,6 +531,24 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn clock_now(&self) -> String {
+        if self.cfg.general.show_seconds {
+            smooth_core::date::clock_secs(self.now, self.h24())
+        } else {
+            self.clock(smooth_core::date::minutes(self.now))
+        }
+    }
+    pub fn clock_sample(&self) -> String {
+        if self.cfg.general.show_seconds {
+            if self.h24() {
+                "88:88:88".into()
+            } else {
+                "88:88:88 PM".into()
+            }
+        } else {
+            self.clock(20 * 60)
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
