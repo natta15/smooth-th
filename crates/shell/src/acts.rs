@@ -267,6 +267,19 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Hotspot(on) => {
+                if self.st.net.hotspot.is_none() {
+                    self.expect();
+                    self.close(false);
+                    util::thread("open", || {
+                        util::open("ms-settings:network-mobilehotspot");
+                    });
+                } else {
+                    self.st.net.hotspot = Some(on);
+                    let _ = self.to.net.send(net::Cmd::Hotspot(on));
+                    self.dirty |= topic::NET;
+                }
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
@@ -367,6 +380,20 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
+            }
+            Act::InstallSelf => {
+                if !self.st.cfg.general.welcomed {
+                    self.set(|c| c.general.welcomed = true);
+                }
+                self.save();
+                if let Err(e) = crate::install::run_self("--install") {
+                    self.say(tr("That did not work"), &e.message());
+                }
+            }
+            Act::UninstallSelf => {
+                if let Err(e) = crate::install::run_self("--uninstall") {
+                    self.say(tr("That did not work"), &e.message());
+                }
             }
             Act::ClaudeSetup => {
                 match crate::install::claude_setup() {

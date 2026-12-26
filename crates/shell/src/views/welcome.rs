@@ -75,8 +75,14 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
-            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            if !st.is_installed_copy {
+                ui.button(foot.cut_right(110.0).inset(4.0, 0.0), None, tr("Start"), Kind::Quiet, Act::Close);
+                ui.button(foot.cut_right(96.0).inset(4.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
+                ui.button(next, None, tr("Install"), Kind::Primary, Act::InstallSelf);
+            } else {
+                ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
+                ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            }
         }
     }
 }
