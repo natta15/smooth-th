@@ -199,6 +199,7 @@ pub enum Act {
     Desktop(os::keys::Desktop),
     SwitchDesktop(usize),
     CloseDesktop(usize),
+    SwitchInputLang,
     Wifi(bool),
     Bluetooth(bool),
     Hotspot(bool),
@@ -408,6 +409,7 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub desktops: Vec<os::keys::VirtualDesktop>,
+    pub input_lang: os::keys::InputLang,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -496,6 +498,7 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             desktops: vec![],
+            input_lang: Default::default(),
             recent: vec![],
             timer: None,
             tab: Tab::Stash,

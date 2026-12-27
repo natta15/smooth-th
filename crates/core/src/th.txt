@@ -529,3 +529,4 @@ Smooth is installed = ติดตั้ง Smooth เรียบร้อย�
 Starts automatically when you sign in to Windows = เปิดทำงานอัตโนมัติทันทีเมื่อเข้าสู่ Windows
 Install Smooth {} on this computer? = ติดตั้ง Smooth {} ลงบนคอมพิวเตอร์เครื่องนี้หรือไม่?
 Hotspot = ฮอตสปอต
+Input language = ภาษาแป้นพิมพ์

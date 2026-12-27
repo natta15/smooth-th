@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::core::BOOL;
 use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME, LOCALE_SLOCALIZEDDISPLAYNAME};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -34,6 +35,19 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// A keyboard layout shortcut was pressed; re-check active input language shortly.
+    InputLang,
+}
+
+/// Active keyboard input language of the foreground window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputLang {
+    /// Short uppercase ISO-639 code, e.g. `"TH"` or `"EN"`.
+    pub code: String,
+    /// Localized display name, e.g. `"Thai (Thailand)"`.
+    pub name: String,
+    /// True when more than one keyboard layout is installed in this session.
+    pub multiple: bool,
 }
 
 /// Virtual desktop shortcuts handed back to Windows.
@@ -506,6 +520,71 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+
+fn fallback_lang_code(lang_id: u16) -> &'static str {
+    match lang_id & 0x3ff {
+        0x1e => "TH",
+        0x09 => "EN",
+        0x15 => "PL",
+        0x11 => "JA",
+        0x12 => "KO",
+        0x04 => "ZH",
+        0x07 => "DE",
+        0x0c => "FR",
+        0x0a => "ES",
+        _ => "",
+    }
+}
+
+fn locale_info(lang_id: u32, kind: u32) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetLocaleInfoW(lang_id, kind, Some(&mut buf)) };
+    if n <= 1 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..(n as usize - 1)])
+}
+
+/// Read the active keyboard input language for the currently focused window.
+pub fn input_language() -> InputLang {
+    unsafe {
+        let count = GetKeyboardLayoutList(None);
+        let mut gti = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let target = if GetGUIThreadInfo(0, &mut gti).is_ok() && !gti.hwndFocus.is_invalid() { gti.hwndFocus } else { GetForegroundWindow() };
+        let tid = if !target.is_invalid() { GetWindowThreadProcessId(target, None) } else { 0 };
+        let hkl = GetKeyboardLayout(tid);
+        let lang_id = (hkl.0 as usize & 0xffff) as u32;
+        if lang_id == 0 {
+            return InputLang { code: String::new(), name: String::new(), multiple: count > 1 };
+        }
+        let mut code = locale_info(lang_id, LOCALE_SISO639LANGNAME).to_ascii_uppercase();
+        if code.is_empty() {
+            code = fallback_lang_code(lang_id as u16).to_string();
+        }
+        let name = locale_info(lang_id, LOCALE_SLOCALIZEDDISPLAYNAME);
+        InputLang { code, name, multiple: count > 1 }
+    }
+}
+
+/// Ask Windows to cycle to the next keyboard input language via Win+Space.
+pub fn switch_input_language() {
+    let seq = [press_ext(VK_LWIN, false, true), press(VK_SPACE, false), press(VK_SPACE, true), press_ext(VK_LWIN, true, true)];
+    unsafe {
+        SendInput(&seq, size_of::<INPUT>() as i32);
+    }
+}
+
+fn is_lang_switch_key(vk: VIRTUAL_KEY, down: bool, win: bool, alt: bool, ctrl: bool, shift: bool) -> bool {
+    if vk == VK_OEM_3 {
+        return !down;
+    }
+    if vk == VK_SPACE && win {
+        return down;
+    }
+    let is_shift = matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT);
+    let is_alt_or_ctrl = matches!(vk, VK_MENU | VK_LMENU | VK_RMENU | VK_CONTROL | VK_LCONTROL | VK_RCONTROL);
+    !down && ((is_shift && (alt || ctrl)) || (is_alt_or_ctrl && shift))
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -521,10 +600,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
-                    if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
+                    let (w_held, a_held, s_held, c_held) = (held(VK_LWIN) || held(VK_RWIN), held(VK_MENU), held(VK_SHIFT), held(VK_CONTROL));
+                    if v == VK_SNAPSHOT || down && v == VK_S && s_held && w_held {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
+                    if is_lang_switch_key(v, down, w_held, a_held, c_held, s_held) {
+                        if let Some(p) = post.as_ref() {
+                            p(Key::InputLang);
+                        }
+                    }
+                    m.agree(k.vkCode as u16, Held { win: w_held, alt: a_held, shift: s_held, ctrl: c_held });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);

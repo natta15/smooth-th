@@ -39,6 +39,11 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// Moving the Settings sheet around the screen.
+    Settings {
+        dx: f32,
+        dy: f32,
+    },
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -170,6 +175,11 @@ impl App {
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
+            }
+            Grab::Settings { dx, dy } => {
+                let (dx, dy) = (*dx, *dy);
+                self.shown.settings_pos = Some((self.screens[n].m.id, x - dx, y - dy));
+                self.dirty |= topic::MOVE;
             }
             Grab::Window => {}
         }
@@ -363,10 +373,21 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_))) && wins::foreground() != h && !self.run.hands_off {
+            win::focus(h);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if button == Button::Left && slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_))) {
+                self.commit_field();
+                self.set_field(None);
+                if let Some(sr) = self.screens[n].surface(Slot::Sheet).map(|s| s.rect) {
+                    win::capture(Some(h));
+                    self.grab = Grab::Settings { dx: x - sr.x, dy: y - sr.y };
+                    self.shown.settings_dragging = true;
+                }
             } else {
                 self.set_field(self.home_field());
             }
@@ -484,6 +505,9 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Settings { .. } => {
+                self.shown.settings_dragging = false;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -511,6 +535,9 @@ impl App {
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Settings { .. } => {
+                self.shown.settings_dragging = false;
             }
             Grab::Window => {
                 self.shown.cargo = None;
@@ -1042,6 +1069,7 @@ impl App {
                     wins::activate(h);
                 }
             }
+            Key::InputLang => self.later(Tick::InputLang, 75),
         }
     }
     fn choose(&mut self, by: isize) {

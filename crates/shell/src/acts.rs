@@ -434,6 +434,10 @@ impl App {
                 self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
                 keys::close_desktop(target);
             }
+            Act::SwitchInputLang => {
+                keys::switch_input_language();
+                self.later(Tick::InputLang, 100);
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -461,20 +465,25 @@ impl App {
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
+        let close_other = |a: &mut App| {
+            if !matches!(a.panel(), Some(What::Settings(_))) {
+                a.close(false);
+            }
+        };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
-                self.close(false);
+                close_other(self);
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
             Some(_) => {
-                self.close(false);
+                close_other(self);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
                 wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                close_other(self);
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }

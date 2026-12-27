@@ -117,6 +117,10 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// User-dragged position of the Settings sheet: `(monitor, x, y)` in UI units.
+    pub settings_pos: Option<(isize, f32, f32)>,
+    /// True while the user is actively dragging the Settings sheet.
+    pub settings_dragging: bool,
 }
 
 /// The layers of a screen, from the top.
@@ -386,6 +390,10 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => match shown.settings_pos.filter(|(m, ..)| *m == self.m.id) {
+                    Some((_, x, y)) => clamp_sheet(cx.ctx, s, x, y),
+                    None => layout::middle(cx.ctx, s),
+                },
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -399,7 +407,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what || matches!(p.what, What::Settings(_)) && shown.settings_dragging;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -865,9 +873,23 @@ impl Drop for Overlay {
     }
 }
 
+fn clamp_sheet(ctx: Ctx, s: (f32, f32), x: f32, y: f32) -> Rect {
+    let x = x.clamp(layout::MARGIN, (ctx.w - s.0 - layout::MARGIN).max(layout::MARGIN)).round();
+    let y = y.clamp(layout::MARGIN, (ctx.h - s.1 - layout::MARGIN).max(layout::MARGIN)).round();
+    rect(x, y, s.0, s.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dragged_settings_stays_within_screen_bounds() {
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let r = clamp_sheet(ctx, (880.0, 620.0), -200.0, 900.0);
+        assert_eq!(r, rect(layout::MARGIN, 1080.0 - 620.0 - layout::MARGIN, 880.0, 620.0));
+        let r2 = clamp_sheet(ctx, (880.0, 620.0), 1500.0, -50.0);
+        assert_eq!(r2, rect(1920.0 - 880.0 - layout::MARGIN, layout::MARGIN, 880.0, 620.0));
+    }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, locale: smooth_core::i18n::Locale::En, accent: None };
