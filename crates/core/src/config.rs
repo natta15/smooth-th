@@ -56,12 +56,13 @@ choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl, Th });
-choice!(Size { Normal, Small, Large, Larger });
+choice!(Size { Normal, Smaller, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
     pub fn factor(self) -> f32 {
         match self {
+            Size::Smaller => 0.76,
             Size::Small => 0.88,
             Size::Normal => 1.0,
             Size::Large => 1.14,
@@ -137,6 +138,9 @@ pub struct General {
     pub language: Lang,
     pub name: String,
     pub size: Size,
+    pub size_per_screen: bool,
+    /// Per-monitor size overrides keyed by monitor device name (e.g. `\\.\DISPLAY1`).
+    pub screen_sizes: BTreeMap<String, Size>,
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
@@ -294,6 +298,8 @@ impl Default for General {
             language: Lang::Auto,
             name: String::new(),
             size: Size::Normal,
+            size_per_screen: false,
+            screen_sizes: BTreeMap::new(),
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
@@ -307,6 +313,17 @@ impl Default for General {
         }
     }
 }
+impl General {
+    /// Effective interface size for a given monitor device name.
+    pub fn size_for(&self, screen: &str) -> Size {
+        if self.size_per_screen {
+            self.screen_sizes.get(screen).copied().unwrap_or(self.size)
+        } else {
+            self.size
+        }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -531,5 +548,14 @@ mod tests {
         assert!(!Config::parse("[bar]\ntask_view = false\n").bar.task_view);
         assert!(Config::default().general.show_seconds);
         assert!(!Config::parse("[general]\nshow_seconds = false\n").general.show_seconds);
+        assert_eq!(Size::Smaller.factor(), 0.76);
+        let c = Config::parse("[general]\nsize = \"smaller\"\nsize_per_screen = true\n[general.screen_sizes]\n\"\\\\\\\\.\\\\DISPLAY2\" = \"large\"\n");
+        assert_eq!(c.general.size, Size::Smaller);
+        assert_eq!(c.general.size_for(r"\\.\DISPLAY1"), Size::Smaller);
+        assert_eq!(c.general.size_for(r"\\.\DISPLAY2"), Size::Large);
+        let mut off = c.clone();
+        off.general.size_per_screen = false;
+        assert_eq!(off.general.size_for(r"\\.\DISPLAY2"), Size::Smaller);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 }

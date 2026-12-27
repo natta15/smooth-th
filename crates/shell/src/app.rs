@@ -1176,6 +1176,7 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        self.st.monitors = util::monitors();
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -2000,7 +2001,12 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size
+            || was.general.size_per_screen != now.general.size_per_screen
+            || was.general.screen_sizes != now.general.screen_sizes
+            || was.bar.edge != now.bar.edge
+            || was.bar.all_screens != now.bar.all_screens
+        {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
