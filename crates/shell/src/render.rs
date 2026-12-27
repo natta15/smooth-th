@@ -140,6 +140,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "settings-screens" => {
+            st.cfg.general.size_per_screen = true;
+            st.cfg.general.screen_sizes.insert(r"\\.\DISPLAY2".into(), smooth_core::config::Size::Smaller);
+            What::Settings(Page::General)
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
@@ -617,6 +622,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.monitors = vec![
+        os::util::Monitor { id: 1, name: r"\\.\DISPLAY1".into(), x: 0, y: 0, w: 2560, h: 1600, scale: 1.5, primary: true },
+        os::util::Monitor { id: 2, name: r"\\.\DISPLAY2".into(), x: 2560, y: 0, w: 1920, h: 1080, scale: 1.0, primary: false },
+    ];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;

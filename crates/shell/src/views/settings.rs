@@ -126,7 +126,8 @@ impl List<'_, '_, '_> {
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let share = if items.len() >= 5 { 0.68 } else { 0.62 };
+        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * share);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -192,7 +193,36 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Basics"));
             l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "ไทย" => Lang::Th));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
-            l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
+            l.pick(
+                tr("Size"),
+                "",
+                picks!(cfg.general.size, general.size; tr("Smaller") => Size::Smaller, tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger),
+            );
+            l.toggle(tr("Size per screen"), tr("Choose a separate size for each monitor"), cfg.general.size_per_screen, |c| c.general.size_per_screen ^= true);
+            if cfg.general.size_per_screen {
+                for (i, m) in st.monitors.iter().enumerate() {
+                    let cur = cfg.general.size_for(&m.name);
+                    let title = if m.primary { tr("Screen {} (main)") } else { tr("Screen {}") }.replace("{}", &(i + 1).to_string());
+                    let sub = format!("{}×{} · {}%", m.w, m.h, (m.scale * 100.0).round() as u32);
+                    let set = |val: Size| -> Change {
+                        let key = m.name.clone();
+                        Rc::new(move |c: &mut Config| {
+                            c.general.screen_sizes.insert(key.clone(), val);
+                        })
+                    };
+                    let choices = [
+                        (tr("Smaller"), cur == Size::Smaller, set(Size::Smaller)),
+                        (tr("Small"), cur == Size::Small, set(Size::Small)),
+                        (tr("Normal"), cur == Size::Normal, set(Size::Normal)),
+                        (tr("Large"), cur == Size::Large, set(Size::Large)),
+                        (tr("Larger"), cur == Size::Larger, set(Size::Larger)),
+                    ];
+                    l.pick(&title, &sub, &choices);
+                }
+                if st.monitors.len() <= 1 {
+                    l.note(tr("Connect another monitor to set its size separately here."));
+                }
+            }
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
             l.toggle(tr("Show seconds"), "", cfg.general.show_seconds, |c| c.general.show_seconds ^= true);
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
