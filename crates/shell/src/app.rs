@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Re-check the foreground keyboard input language after a layout switch key.
+    InputLang,
 }
 
 struct TrayMenu {
@@ -249,6 +251,7 @@ impl App {
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
         st.is_installed_copy = crate::install::is_installed_copy();
+        st.input_lang = keys::input_language();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -535,6 +538,7 @@ impl App {
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.refresh_input_lang();
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -545,6 +549,7 @@ impl App {
                     self.st.now = util::local_now();
                     dirty |= topic::CLOCK;
                 }
+                self.refresh_input_lang();
                 if self.st.timer.is_some() {
                     if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                         self.timer_done();
@@ -598,9 +603,11 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                self.refresh_input_lang();
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::InputLang => self.refresh_input_lang(),
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
@@ -712,11 +719,15 @@ impl App {
                     self.tray_foreground(false);
                     return;
                 }
-                // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                // Clicking anywhere else closes transient panels, while Settings and Welcome stay open until explicitly closed.
+                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_) | What::Settings(_))) {
                     self.close(false);
                 } else if !on {
                     self.close_menu();
+                    if matches!(self.panel(), Some(What::Settings(_))) {
+                        self.commit_field();
+                        self.set_field(None);
+                    }
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
@@ -1333,10 +1344,19 @@ impl App {
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
+        self.refresh_input_lang();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
                 self.pass_to(h);
             }
+        }
+    }
+
+    pub fn refresh_input_lang(&mut self) {
+        let next = keys::input_language();
+        if next != self.st.input_lang {
+            self.st.input_lang = next;
+            self.dirty |= topic::INPUT_LANG;
         }
     }
 
@@ -1377,7 +1397,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
+            let busy = self.shown.panel.as_ref().is_some_and(|p| !in_the_middle(&p.what)) || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -1626,6 +1646,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        self.shown.settings_dragging = false;
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
         self.set_field(None);

@@ -499,6 +499,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.input_lang = match smooth_core::i18n::get() {
+        smooth_core::i18n::Locale::Th => os::keys::InputLang { code: "TH".into(), name: "Thai (Thailand)".into(), multiple: true },
+        smooth_core::i18n::Locale::Pl => os::keys::InputLang { code: "PL".into(), name: "Polish (Poland)".into(), multiple: true },
+        smooth_core::i18n::Locale::En => os::keys::InputLang { code: "EN".into(), name: "English (United States)".into(), multiple: true },
+    };
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,

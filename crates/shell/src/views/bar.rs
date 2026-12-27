@@ -311,6 +311,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.input_lang.multiple && !st.input_lang.code.is_empty() {
+                let lang = &st.input_lang;
+                let detail = if lang.name.is_empty() { lang.code.clone() } else { lang.name.clone() };
+                let from = f.x;
+                f.gap(7.0);
+                let w = f.sh.measure(&lang.code, 12.5, 600, None).0.max(f.sh.measure("EN", 12.5, 600, None).0).ceil() + 2.0;
+                f.add(w, |ui, r| ui.center(&lang.code, r, 12.5, 600, c.text));
+                f.gap(7.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("Input language"), 16.0, Act::SwitchInputLang);
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = detail.clone();
+                    s.tip = Some(detail);
+                }
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock_now();
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
