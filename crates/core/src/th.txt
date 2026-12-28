@@ -539,3 +539,4 @@ Connect another monitor to set its size separately here. = เมื่อเช
 Hide per screen = แยกการซ่อนตามหน้าจอ
 Choose auto-hide separately for each monitor = เลือกการซ่อนอัตโนมัติแยกทีละจอมอนิเตอร์
 Connect another monitor to set auto-hide separately here. = เมื่อเชื่อมต่อจอมอนิเตอร์เพิ่ม จะแสดงรายการให้ตั้งค่าการซ่อนแยกที่นี่
+Show desktop = แสดงเดสก์ท็อป

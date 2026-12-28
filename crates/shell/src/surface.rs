@@ -97,8 +97,9 @@ impl Body {
             if self.strips.contains_key(&i) && !again {
                 continue;
             }
-            let y = i as f32 * TILE;
-            let h = TILE.min(self.total - y).max(1.0);
+            let top = (i as f32 * TILE * k).round();
+            let bottom = (((i + 1) as f32 * TILE).min(self.total) * k).round();
+            let h = ((bottom - top).max(1.0)) / k;
             let fresh = !self.strips.contains_key(&i);
             if fresh {
                 self.strips.insert(i, cx.gfx.layer()?);
@@ -106,14 +107,13 @@ impl Body {
             let l = &self.strips[&i];
             let out = &mut self.out;
             l.paint(self.area.w, h, k, |p| {
-                p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
+                p.inner(rect(0.0, -top / k, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
                     views::body(&mut ui, w);
                     *out = ui.out;
                 })
             })?;
             if fresh {
-                let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
                     soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;

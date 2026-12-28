@@ -574,6 +574,14 @@ pub fn switch_input_language() {
     }
 }
 
+/// Toggle "Show desktop" (minimise all windows or restore them together) via Win+D.
+pub fn show_desktop() {
+    let seq = [press_ext(VK_LWIN, false, true), press(VK_D, false), press(VK_D, true), press_ext(VK_LWIN, true, true)];
+    unsafe {
+        SendInput(&seq, size_of::<INPUT>() as i32);
+    }
+}
+
 fn is_lang_switch_key(vk: VIRTUAL_KEY, down: bool, win: bool, alt: bool, ctrl: bool, shift: bool) -> bool {
     if vk == VK_OEM_3 {
         return !down;

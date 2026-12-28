@@ -200,6 +200,7 @@ pub enum Act {
     SwitchDesktop(usize),
     CloseDesktop(usize),
     SwitchInputLang,
+    ShowDesktop,
     Wifi(bool),
     Bluetooth(bool),
     Hotspot(bool),
