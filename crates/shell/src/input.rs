@@ -640,15 +640,40 @@ impl App {
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         if let Some((spot, _)) = place.and_then(|p| self.screens[n].spot(slot, p)) {
-            if matches!(spot.act, Act::Desktop(smooth_platform::keys::Desktop::TaskView)) {
-                self.turned += delta;
-                if self.turned.abs() >= 120 {
-                    let d = if self.turned > 0 { smooth_platform::keys::Desktop::Prev } else { smooth_platform::keys::Desktop::Next };
-                    self.turned = 0;
-                    self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
-                    smooth_platform::keys::desktop(d);
+            match &spot.act {
+                Act::Desktop(smooth_platform::keys::Desktop::TaskView) => {
+                    self.turned += delta;
+                    if self.turned.abs() >= 120 {
+                        let d = if self.turned > 0 { smooth_platform::keys::Desktop::Prev } else { smooth_platform::keys::Desktop::Next };
+                        self.turned = 0;
+                        self.poke(crate::views::bar::TASK_VIEW, Poke::Dip);
+                        smooth_platform::keys::desktop(d);
+                    }
+                    return;
                 }
-                return;
+                Act::Slide(s @ (Slide::Volume | Slide::Brightness(_) | Slide::App(_))) => {
+                    let s = s.clone();
+                    self.turned += delta;
+                    let notches = self.turned / 120;
+                    if notches != 0 {
+                        self.turned -= notches * 120;
+                        let cur = match &s {
+                            Slide::Volume => {
+                                if self.st.sound.muted {
+                                    0.0
+                                } else {
+                                    self.st.sound.volume
+                                }
+                            }
+                            Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map_or(0.0, |x| x.level),
+                            Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map_or(0.0, |x| if x.muted { 0.0 } else { x.volume }),
+                            _ => 0.0,
+                        };
+                        self.slide_to(&s, step_percent(cur, notches * 2));
+                    }
+                    return;
+                }
+                _ => {}
             }
         }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
@@ -1233,6 +1258,10 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+fn step_percent(cur: f32, delta_pct: i32) -> f32 {
+    ((cur * 100.0).round() + delta_pct as f32).clamp(0.0, 100.0) / 100.0
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1265,5 +1294,13 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+
+    #[test]
+    fn wheel_steps_slider_by_percent_and_clamps() {
+        assert_eq!(step_percent(0.50, 2), 0.52);
+        assert_eq!(step_percent(0.50, -2), 0.48);
+        assert_eq!(step_percent(0.99, 2), 1.0);
+        assert_eq!(step_percent(0.01, -2), 0.0);
     }
 }
