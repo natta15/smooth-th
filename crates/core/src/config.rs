@@ -182,6 +182,9 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    pub hide_per_screen: bool,
+    /// Per-monitor auto-hide overrides keyed by monitor device name (e.g. `\\.\DISPLAY1`).
+    pub screen_hides: BTreeMap<String, Hide>,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
@@ -201,6 +204,14 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Effective auto-hide mode for a given monitor device name.
+    pub fn hide_for(&self, screen: &str) -> Hide {
+        if self.hide_per_screen {
+            self.screen_hides.get(screen).copied().unwrap_or(self.hide)
+        } else {
+            self.hide
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -349,6 +360,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_per_screen: false,
+            screen_hides: BTreeMap::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -557,5 +570,12 @@ mod tests {
         off.general.size_per_screen = false;
         assert_eq!(off.general.size_for(r"\\.\DISPLAY2"), Size::Smaller);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let h = Config::parse("[bar]\nhide = \"always\"\nhide_per_screen = true\n[bar.screen_hides]\n\"\\\\\\\\.\\\\DISPLAY3\" = \"never\"\n");
+        assert_eq!(h.bar.hide_for(r"\\.\DISPLAY1"), Hide::Always);
+        assert_eq!(h.bar.hide_for(r"\\.\DISPLAY3"), Hide::Never);
+        let mut hoff = h.clone();
+        hoff.bar.hide_per_screen = false;
+        assert_eq!(hoff.bar.hide_for(r"\\.\DISPLAY3"), Hide::Always);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&h).unwrap()), h);
     }
 }

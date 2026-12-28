@@ -528,3 +528,6 @@ Choose a separate size for each monitor = Ustaw osobny rozmiar dla każdego moni
 Screen {} = Ekran {}
 Screen {} (main) = Ekran {} (główny)
 Connect another monitor to set its size separately here. = Podłącz kolejny monitor, aby ustawić tu jego rozmiar osobno.
+Hide per screen = Ukrywaj osobno na ekranach
+Choose auto-hide separately for each monitor = Ustaw ukrywanie osobno dla każdego monitora
+Connect another monitor to set auto-hide separately here. = Podłącz kolejny monitor, aby ustawić tu ukrywanie osobno.

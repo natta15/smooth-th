@@ -274,10 +274,43 @@ fn rows(l: &mut List, p: Page) {
                 tr("Touch the edge of the screen to bring it back"),
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+            if cfg.bar.all_screens {
+                l.toggle(tr("Hide per screen"), tr("Choose auto-hide separately for each monitor"), cfg.bar.hide_per_screen, |c| c.bar.hide_per_screen ^= true);
+                if cfg.bar.hide_per_screen {
+                    for (i, m) in st.monitors.iter().enumerate() {
+                        let cur = cfg.bar.hide_for(&m.name);
+                        let title = if m.primary { tr("Screen {} (main)") } else { tr("Screen {}") }.replace("{}", &(i + 1).to_string());
+                        let sub = format!("{}×{} · {}%", m.w, m.h, (m.scale * 100.0).round() as u32);
+                        let set = |val: Hide| -> Change {
+                            let key = m.name.clone();
+                            Rc::new(move |c: &mut Config| {
+                                c.bar.screen_hides.insert(key.clone(), val);
+                            })
+                        };
+                        let choices = [
+                            (tr("Never"), cur == Hide::Never, set(Hide::Never)),
+                            (tr("When in the way"), cur == Hide::Covered, set(Hide::Covered)),
+                            (tr("Always"), cur == Hide::Always, set(Hide::Always)),
+                        ];
+                        l.pick(&title, &sub, &choices);
+                    }
+                    if st.monitors.len() <= 1 {
+                        l.note(tr("Connect another monitor to set auto-hide separately here."));
+                    }
+                }
+            }
+            let any_never = if cfg.bar.all_screens && cfg.bar.hide_per_screen && !st.monitors.is_empty() {
+                st.monitors.iter().any(|m| cfg.bar.hide_for(&m.name) == Hide::Never)
+            } else {
+                cfg.bar.hide == Hide::Never
+            };
+            if any_never {
+                l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+            } else {
+                match cfg.bar.hide {
+                    Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+                    Hide::Always | Hide::Never => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+                }
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
