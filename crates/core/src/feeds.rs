@@ -26,6 +26,105 @@ pub fn towns(json: &str) -> Vec<Town> {
         .collect()
 }
 
+/// Direct `lat, lon` coordinates pasted from a map (e.g. `13.8025, 100.3243`).
+pub fn coords(input: &str) -> Option<Town> {
+    let mut parts = input.trim().split([',', ' ', '\t']).filter(|s| !s.is_empty());
+    let lat: f64 = parts.next()?.parse().ok()?;
+    let lon: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return None;
+    }
+    Some(Town { name: format!("{lat:.4}, {lon:.4}"), region: String::new(), lat, lon })
+}
+
+fn nominatim_place(t: &Value, lat: f64, lon: f64) -> Option<Town> {
+    let s = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let display = s(t, "display_name");
+    let addr = &t["address"];
+    let mut name = s(t, "name");
+    if name.is_empty() {
+        for k in ["suburb", "village", "town", "city", "municipality", "county", "state"] {
+            let v = s(addr, k);
+            if !v.is_empty() {
+                name = v;
+                break;
+            }
+        }
+    }
+    if name.is_empty() {
+        name = display.split(',').next().unwrap_or("").trim().to_string();
+    }
+    if name.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = vec![];
+    for k in ["municipality", "city", "town", "county", "state", "province", "country"] {
+        let v = s(addr, k);
+        if !v.is_empty() && v != name && !parts.contains(&v) {
+            parts.push(v);
+            if parts.len() == 3 {
+                break;
+            }
+        }
+    }
+    if parts.is_empty() && !display.is_empty() {
+        parts = display.split(',').skip(1).map(|p| p.trim().to_string()).filter(|p| !p.is_empty() && p != &name).take(3).collect();
+    }
+    Some(Town { name, region: parts.join(", "), lat, lon })
+}
+
+/// OpenStreetMap Nominatim search answer: catches local subdistricts and places missing from Open-Meteo.
+pub fn nominatim_towns(json: &str) -> Vec<Town> {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let mut out: Vec<Town> = vec![];
+    for t in v.as_array().into_iter().flatten() {
+        let Some(lat) = t.get("lat").and_then(Value::as_str).and_then(|x| x.parse::<f64>().ok()) else { continue };
+        let Some(lon) = t.get("lon").and_then(Value::as_str).and_then(|x| x.parse::<f64>().ok()) else { continue };
+        let Some(town) = nominatim_place(t, lat, lon) else { continue };
+        if !out.iter().any(|e| e.name == town.name && (e.lat - town.lat).abs() < 0.01 && (e.lon - town.lon).abs() < 0.01) {
+            out.push(town);
+        }
+    }
+    out
+}
+
+/// Komoot Photon (OpenStreetMap) autocomplete answer: supports prefix and substring matches.
+pub fn photon_towns(json: &str) -> Vec<Town> {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let s = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut out: Vec<Town> = vec![];
+    for f in v["features"].as_array().into_iter().flatten() {
+        let Some(coords) = f["geometry"]["coordinates"].as_array() else { continue };
+        let (Some(lon), Some(lat)) = (coords.first().and_then(Value::as_f64), coords.get(1).and_then(Value::as_f64)) else { continue };
+        let p = &f["properties"];
+        let name = s(p, "name");
+        if name.is_empty() {
+            continue;
+        }
+        let mut parts: Vec<String> = vec![];
+        for k in ["district", "city", "county", "state", "country"] {
+            let v = s(p, k);
+            if !v.is_empty() && v != name && !parts.contains(&v) {
+                parts.push(v);
+                if parts.len() == 3 {
+                    break;
+                }
+            }
+        }
+        let region = parts.join(", ");
+        if !out.iter().any(|e| e.name == name && e.region == region) {
+            out.push(Town { name, region, lat, lon });
+        }
+    }
+    out
+}
+
+/// OpenStreetMap Nominatim reverse-geocoding answer for a coordinate pair.
+pub fn nominatim_reverse(json: &str, lat: f64, lon: f64) -> Option<Town> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    nominatim_place(&v, lat, lon)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sky {
     Clear,
@@ -146,6 +245,28 @@ mod tests {
         );
         assert_eq!(t[1].region, "Ontario, Canada");
         assert!(towns("{}").is_empty() && towns("x").is_empty());
+    }
+    #[test]
+    fn parses_coordinates_and_nominatim_places() {
+        let c = coords("13.8025, 100.3243").unwrap();
+        assert_eq!((c.lat, c.lon), (13.8025, 100.3243));
+        assert!(coords("999, 100").is_none());
+        assert!(coords("ศาลายา").is_none());
+        let n = nominatim_towns(
+            r#"[{"name":"ศาลายา","lat":"13.8025","lon":"100.3243","display_name":"ศาลายา, อำเภอพุทธมณฑล, จังหวัดนครปฐม, ประเทศไทย","address":{"county":"อำเภอพุทธมณฑล","state":"จังหวัดนครปฐม","country":"ประเทศไทย"}},{"name":"ศาลายา","lat":"13.8014","lon":"100.3242","display_name":"ศาลายา"}] "#,
+        );
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].name, "ศาลายา");
+        assert_eq!(n[0].region, "อำเภอพุทธมณฑล, จังหวัดนครปฐม, ประเทศไทย");
+        let r = nominatim_reverse(r#"{"name":"","address":{"suburb":"ศาลายา","county":"อำเภอพุทธมณฑล","state":"จังหวัดนครปฐม","country":"ประเทศไทย"}}"#, 13.8025, 100.3243).unwrap();
+        assert_eq!(r.name, "ศาลายา");
+        assert_eq!(r.region, "อำเภอพุทธมณฑล, จังหวัดนครปฐม, ประเทศไทย");
+        let p = photon_towns(
+            r#"{"features":[{"geometry":{"coordinates":[100.3243,13.8025]},"properties":{"name":"ศาลายา","county":"อำเภอพุทธมณฑล","state":"จังหวัดนครปฐม","country":"ประเทศไทย"}},{"geometry":{"coordinates":[100.3244,13.8026]},"properties":{"name":"ศาลายา","county":"อำเภอพุทธมณฑล","state":"จังหวัดนครปฐม","country":"ประเทศไทย"}},{"geometry":{"coordinates":[100.3277,13.8013]},"properties":{"name":"ศาลายา 1","county":"อำเภอพุทธมณฑล","state":"จังหวัดนครปฐม","country":"ประเทศไทย"}}]}"#,
+        );
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].name, "ศาลายา");
+        assert_eq!(p[1].name, "ศาลายา 1");
     }
     #[test]
     fn reads_weather() {

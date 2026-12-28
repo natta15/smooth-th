@@ -307,9 +307,36 @@ pub fn weather(link: &Link, t: &Town) {
 }
 pub fn towns(link: &Link, name: &str) {
     let lang = smooth_core::i18n::code();
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let query = name.trim().to_string();
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    thread("towns", move || {
+        if let Some(pin) = feeds::coords(&query) {
+            let rev = format!("https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&accept-language={lang}&lat={:.6}&lon={:.6}", pin.lat, pin.lon);
+            let found = os::web::get(&rev).ok().and_then(|j| feeds::nominatim_reverse(&j, pin.lat, pin.lon)).unwrap_or(pin);
+            link.send(Msg::Towns(vec![found]));
+            return;
+        }
+        let encoded = smooth_core::search::encode(&query);
+        let om_url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={encoded}");
+        let mut out = os::web::get(&om_url).map(|j| feeds::towns(&j)).unwrap_or_default();
+        let merge = |out: &mut Vec<Town>, extra: Vec<Town>| {
+            for t in extra {
+                if !out.iter().any(|e| e.name == t.name && e.region == t.region) {
+                    out.push(t);
+                    if out.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        };
+        let ph_url = format!("https://photon.komoot.io/api/?q={encoded}&limit=10");
+        merge(&mut out, os::web::get(&ph_url).map(|j| feeds::photon_towns(&j)).unwrap_or_default());
+        if out.len() < 4 {
+            let nom_url = format!("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language={lang}&q={encoded}");
+            merge(&mut out, os::web::get(&nom_url).map(|j| feeds::nominatim_towns(&j)).unwrap_or_default());
+        }
+        link.send(Msg::Towns(out));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
