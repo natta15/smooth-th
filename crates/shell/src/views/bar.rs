@@ -333,7 +333,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock_now(), &st.clock_sample(), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            let from = f.x;
+            f.add(16.0, |ui, r| {
+                ui.p.fill(r.center(2.0, 14.0), 1.0, c.dim.alpha(0.65));
+            });
+            let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+            if let Some(ui) = &mut f.ui {
+                let s = ui.spot(r, tr("Show desktop"), 16.0, Act::ShowDesktop);
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.tip = Some(tr("Show desktop").into());
+            }
+            f.gap(5.0);
             return;
         }
         _ => {}
