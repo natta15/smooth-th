@@ -126,7 +126,7 @@ impl Glass {
         let pos2 = expr(&HSTRING::from(POS))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
+        let radius = expr(h!("Vector2(Min(g.r, Max(g.h / 2 - 0.5, 0)), Min(g.r, Max(g.h / 2 - 0.5, 0)))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
