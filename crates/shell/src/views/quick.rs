@@ -144,6 +144,23 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+fn slider_percent(ui: &mut Ui, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide, dimmed: bool) {
+    ui.slider(r, value, glyph, label, slide);
+    let v = value.clamp(0.0, 1.0);
+    let fill_w = (r.h + (r.w - r.h) * v).max(r.h);
+    let text = percent(v);
+    let box_r = rect(r.x, r.y, (r.w - 14.0).max(0.0), r.h);
+    let over_track = rect(r.x + fill_w, r.y, (r.w - fill_w).max(0.0), r.h);
+    if over_track.w > 0.0 {
+        ui.p.clip(over_track);
+        ui.right(&text, box_r, 12.0, 600, if dimmed { ui.c.dim } else { ui.c.text });
+        ui.p.unclip();
+    }
+    ui.p.clip(rect(r.x, r.y, fill_w, r.h));
+    ui.right(&text, box_r, 12.0, 600, ui.c.on_accent);
+    ui.p.unclip();
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
@@ -190,13 +207,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        slider_percent(ui, a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor), false);
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let vol = if st.sound.muted { 0.0 } else { st.sound.volume };
+    slider_percent(ui, volume, vol, Some(volume_glyph(st)), tr("Volume"), Slide::Volume, st.sound.muted);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
