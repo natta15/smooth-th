@@ -1,11 +1,13 @@
 //! Battery, power modes and plans, screen brightness.
 use crate::Post;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC, HDC, HMONITOR};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Power::*;
@@ -295,9 +297,132 @@ fn hdr(m: isize, set: Option<f32>) -> Option<f32> {
     out
 }
 
-/// The laptop panel is asked as such first; everything else only by way of its own cable, never by way of the panel.
-fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
-    (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
+fn gdi32(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    unsafe { GetProcAddress(LoadLibraryExW(w!("gdi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?, name) }
+}
+
+fn get_device_gamma_ramp(hdc: HDC, ramp: &mut [u16; 768]) -> bool {
+    unsafe {
+        let Some(f) = gdi32(s!("GetDeviceGammaRamp")) else { return false };
+        let f: unsafe extern "system" fn(HDC, *mut u16) -> BOOL = std::mem::transmute(f);
+        f(hdc, ramp.as_mut_ptr()).as_bool()
+    }
+}
+
+fn set_device_gamma_ramp(hdc: HDC, ramp: &[u16; 768]) -> bool {
+    unsafe {
+        let Some(f) = gdi32(s!("SetDeviceGammaRamp")) else { return false };
+        let f: unsafe extern "system" fn(HDC, *const u16) -> BOOL = std::mem::transmute(f);
+        f(hdc, ramp.as_ptr()).as_bool()
+    }
+}
+
+/// Minimum gamma multiplier so a screen dimmed in software never goes completely black.
+const GAMMA_FLOOR: f32 = 0.25;
+
+struct GammaState {
+    base: [u16; 768],
+    level: f32,
+}
+
+static GAMMA: OnceLock<Mutex<HashMap<String, GammaState>>> = OnceLock::new();
+
+fn scale_gamma(base: &[u16; 768], level: f32) -> [u16; 768] {
+    let k = GAMMA_FLOOR + (1.0 - GAMMA_FLOOR) * level.clamp(0.0, 1.0);
+    let mut out = [0u16; 768];
+    for (dst, &src) in out.iter_mut().zip(base.iter()) {
+        *dst = (src as f32 * k).round().clamp(0.0, u16::MAX as f32) as u16;
+    }
+    out
+}
+
+fn with_display_dc<T>(device: &str, f: impl FnOnce(HDC) -> Option<T>) -> Option<T> {
+    let dev = HSTRING::from(device);
+    let hdc = unsafe { CreateDCW(w!("DISPLAY"), &dev, None, None) };
+    if hdc.is_invalid() {
+        return None;
+    }
+    let out = f(hdc);
+    unsafe {
+        let _ = DeleteDC(hdc);
+    }
+    out
+}
+
+fn has_software_gamma(device: &str) -> bool {
+    GAMMA.get().and_then(|m| m.lock().ok()).is_some_and(|g| g.contains_key(device))
+}
+
+fn release_software_gamma(device: &str) {
+    let Some(lock) = GAMMA.get() else { return };
+    let Ok(mut map) = lock.lock() else { return };
+    if let Some(state) = map.remove(device) {
+        if state.level < 1.0 {
+            let _ = with_display_dc(device, |hdc| set_device_gamma_ramp(hdc, &state.base).then_some(()));
+        }
+    }
+}
+
+/// Per-monitor software dimming via GDI gamma ramp when a display lacks panel/HDR/DDC-CI support.
+fn software_gamma(device: &str, set: Option<f32>) -> Option<f32> {
+    if device.is_empty() {
+        return None;
+    }
+    let mut map = GAMMA.get_or_init(Default::default).lock().ok()?;
+    match set {
+        None => {
+            if let Some(state) = map.get(device) {
+                return Some(state.level);
+            }
+            let base = with_display_dc(device, |hdc| {
+                let mut ramp = [0u16; 768];
+                get_device_gamma_ramp(hdc, &mut ramp).then_some(ramp)
+            })?;
+            map.insert(device.to_string(), GammaState { base, level: 1.0 });
+            Some(1.0)
+        }
+        Some(v) => {
+            let v = v.clamp(0.0, 1.0);
+            if !map.contains_key(device) {
+                let base = with_display_dc(device, |hdc| {
+                    let mut ramp = [0u16; 768];
+                    get_device_gamma_ramp(hdc, &mut ramp).then_some(ramp)
+                })?;
+                map.insert(device.to_string(), GammaState { base, level: 1.0 });
+            }
+            let state = map.get_mut(device)?;
+            let ramp = scale_gamma(&state.base, v);
+            with_display_dc(device, |hdc| set_device_gamma_ramp(hdc, &ramp).then_some(()))?;
+            state.level = v;
+            Some(v)
+        }
+    }
+}
+
+/// Restore the original gamma ramp on any monitor dimmed in software before Smooth exits.
+pub fn restore_brightness() {
+    let Some(lock) = GAMMA.get() else { return };
+    let Ok(mut map) = lock.lock() else { return };
+    for (device, state) in map.iter_mut() {
+        if state.level < 1.0 {
+            let _ = with_display_dc(device, |hdc| set_device_gamma_ramp(hdc, &state.base).then_some(()));
+            state.level = 1.0;
+        }
+    }
+}
+
+/// The laptop panel is asked as such first; external screens try HDR and DDC/CI before falling back to per-monitor gamma.
+fn level(m: &crate::util::Monitor, own: Option<isize>, set: Option<f32>) -> Option<f32> {
+    if set.is_some() && has_software_gamma(&m.name) {
+        return software_gamma(&m.name, set);
+    }
+    if let Some(v) = (own == Some(m.id)).then(|| panel(set)).flatten().or_else(|| hdr(m.id, set)).or_else(|| external(m.id, set)) {
+        if set.is_none() {
+            release_software_gamma(&m.name);
+        }
+        return Some(v);
+    }
+    software_gamma(&m.name, set)
 }
 
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
@@ -317,18 +442,23 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                     }
                 }
             }
-            let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
-            for (m, v) in set {
-                if level(m, mine, Some(v)).is_some() {
-                    if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
-                        s.level = v;
+            if !set.is_empty() {
+                let all = crate::util::monitors();
+                let mine = own(&all);
+                for (m, v) in set {
+                    if let Some(mon) = all.iter().find(|s| s.id == m) {
+                        if level(mon, mine, Some(v)).is_some() {
+                            if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
+                                s.level = v;
+                            }
+                        }
                     }
                 }
             }
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
-                screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
+                screens = all.iter().filter_map(|m| level(m, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
                 post(screens.clone());
             }
         }
@@ -362,5 +492,21 @@ mod tests {
     #[test]
     fn structures_have_the_size_windows_expects() {
         assert_eq!((size_of::<ColorInfo>(), size_of::<SetWhite>()), (36, 28));
+    }
+    #[test]
+    fn software_gamma_preserves_full_and_stays_readable_at_zero() {
+        let mut base = [0u16; 768];
+        for i in 0..256 {
+            let v = (i * 257) as u16;
+            base[i] = v;
+            base[256 + i] = v;
+            base[512 + i] = v;
+        }
+        assert_eq!(scale_gamma(&base, 1.0), base);
+        let dim = scale_gamma(&base, 0.0);
+        assert_eq!(dim[0], 0);
+        assert_eq!(dim[255], (65535.0 * GAMMA_FLOOR).round() as u16);
+        assert_eq!(dim[511], dim[255]);
+        assert_eq!(dim[767], dim[255]);
     }
 }

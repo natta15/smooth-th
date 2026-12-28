@@ -2095,6 +2095,7 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        power::restore_brightness();
         audio::stop_listening();
         keys::stop();
         tray::stop();
