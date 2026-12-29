@@ -119,9 +119,10 @@ pub fn connect(address: u64, name: &str, le: bool) -> bool {
 
 /// Disconnect a connected Bluetooth device. Returns `true` if a disconnect request was dispatched.
 pub fn disconnect(address: u64, name: &str) -> bool {
-    let audio = audio_oneshot(address, name, false);
-    let acl = address != 0 && acl_disconnect(address);
-    audio || acl
+    if audio_oneshot(address, name, false) {
+        return true;
+    }
+    address != 0 && acl_disconnect(address)
 }
 
 fn audio_oneshot(address: u64, name: &str, reconnect: bool) -> bool {
@@ -139,31 +140,63 @@ unsafe fn audio_oneshot_inner(address: u64, name: &str, reconnect: bool) -> bool
     let Ok(en): Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
         return false;
     };
-    let Ok(list) = en.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL)) else {
+    let prop = KsProperty { set: KSPROPERTYSETID_BTAUDIO, id: if reconnect { KSPROPERTY_ONESHOT_RECONNECT } else { KSPROPERTY_ONESHOT_DISCONNECT }, flags: KSPROPERTY_TYPE_GET };
+    if reconnect {
+        // Trigger ONE clean stereo A2DP reconnect on `bthenum` (never spam Hands-Free HFP/capture endpoints, which degrades audio to mono).
+        try_endpoints(&en, eRender, DEVICE_STATE_UNPLUGGED, address, name, &prop, true, true, true)
+            || try_endpoints(&en, eRender, DEVICE_STATE_UNPLUGGED, address, name, &prop, false, true, true)
+            || try_endpoints(&en, eRender, DEVICE_STATE_NOTPRESENT, address, name, &prop, true, true, true)
+            || try_endpoints(&en, eAll, DEVICE_STATE_UNPLUGGED, address, name, &prop, false, false, true)
+    } else {
+        // Disconnect active endpoints cleanly so the A2DP endpoint returns to UNPLUGGED ready for the next reconnect.
+        try_endpoints(&en, eAll, DEVICE_STATE_ACTIVE, address, name, &prop, false, false, false) || try_endpoints(&en, eRender, DEVICE_STATE_UNPLUGGED, address, name, &prop, true, false, false)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn try_endpoints(
+    en: &IMMDeviceEnumerator,
+    flow: EDataFlow,
+    state: DEVICE_STATE,
+    address: u64,
+    name: &str,
+    prop: &KsProperty,
+    bthenum_only: bool,
+    skip_handsfree: bool,
+    stop_on_first: bool,
+) -> bool {
+    let Ok(list) = en.EnumAudioEndpoints(flow, state) else {
         return false;
     };
     let count = list.GetCount().unwrap_or(0);
     let mac = if address != 0 { Some(format!("{address:012x}")) } else { None };
     let name_low = name.to_lowercase();
-    let prop = KsProperty { set: KSPROPERTYSETID_BTAUDIO, id: if reconnect { KSPROPERTY_ONESHOT_RECONNECT } else { KSPROPERTY_ONESHOT_DISCONNECT }, flags: KSPROPERTY_TYPE_GET };
     let mut hit = false;
 
     for i in 0..count {
         let Ok(dev) = list.Item(i) else { continue };
+        let ep_name = endpoint_name(&dev).map(|n| n.to_lowercase());
+        if skip_handsfree && ep_name.as_deref().is_some_and(|n| n.contains("hands-free") || n.contains("aux jack")) {
+            continue;
+        }
         let Ok(topo) = dev.Activate::<IDeviceTopology>(CLSCTX_ALL, None) else { continue };
         let Ok(conn) = topo.GetConnector(0) else { continue };
         let Ok(dev_id) = conn.GetDeviceIdConnectedTo() else { continue };
         let dev_id_low = dev_id.to_string().unwrap_or_default().to_lowercase();
-        let is_bt = dev_id_low.contains("bth") || dev_id_low.contains("intcbt");
-        let mac_match = mac.as_ref().is_some_and(|m| dev_id_low.contains(m));
-        let name_match = is_bt && !name_low.is_empty() && endpoint_name(&dev).is_some_and(|n| n.to_lowercase().contains(&name_low));
+        let is_bt = if bthenum_only { dev_id_low.contains("bthenum") } else { dev_id_low.contains("bth") || dev_id_low.contains("intcbt") };
+        let mac_match = is_bt && mac.as_ref().is_some_and(|m| dev_id_low.contains(m));
+        let name_match = is_bt && !name_low.is_empty() && ep_name.as_deref().is_some_and(|n| n.contains(&name_low));
 
         if mac_match || name_match {
             if let Ok(bt_dev) = en.GetDevice(PCWSTR(dev_id.0)) {
                 if let Ok(ks) = bt_dev.Activate::<IKsControl>(CLSCTX_ALL, None) {
                     let mut bytes = 0u32;
-                    if ks.KsProperty(std::ptr::from_ref(&prop).cast::<KSIDENTIFIER>(), size_of::<KsProperty>() as u32, null_mut(), 0, &mut bytes).is_ok() {
+                    if ks.KsProperty(std::ptr::from_ref(prop).cast::<KSIDENTIFIER>(), size_of::<KsProperty>() as u32, null_mut(), 0, &mut bytes).is_ok() {
                         hit = true;
+                        if stop_on_first {
+                            CoTaskMemFree(Some(dev_id.0.cast()));
+                            return true;
+                        }
                     }
                 }
             }

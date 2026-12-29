@@ -392,6 +392,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         }
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
+        let mut bt_target: Option<(u64, bool)> = None;
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
@@ -408,27 +409,36 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::BluetoothConnect(addr, name, le) => {
                     net.bt_busy = Some(addr);
+                    bt_target = Some((addr, true));
                     let send = own.clone();
                     std::thread::spawn(move || {
                         let _ = crate::bt::connect(addr, &name, le);
-                        let _ = send.send(Cmd::BluetoothDone(addr));
+                        later(&send, 700, Cmd::Devices);
+                        later(&send, 1600, Cmd::Devices);
+                        later(&send, 2800, Cmd::Devices);
+                        later(&send, 4500, Cmd::Devices);
+                        later(&send, 6000, Cmd::BluetoothDone(addr));
                     });
                 }
                 Cmd::BluetoothDisconnect(addr, name) => {
                     net.bt_busy = Some(addr);
+                    bt_target = Some((addr, false));
                     let send = own.clone();
                     std::thread::spawn(move || {
                         let _ = crate::bt::disconnect(addr, &name);
-                        let _ = send.send(Cmd::BluetoothDone(addr));
+                        later(&send, 700, Cmd::Devices);
+                        later(&send, 1600, Cmd::Devices);
+                        later(&send, 2800, Cmd::Devices);
+                        later(&send, 4500, Cmd::Devices);
+                        later(&send, 6000, Cmd::BluetoothDone(addr));
                     });
                 }
                 Cmd::BluetoothDone(addr) => {
                     if net.bt_busy == Some(addr) {
                         net.bt_busy = None;
+                        bt_target = None;
                     }
-                    later(&own, 500, Cmd::Devices);
-                    later(&own, 1800, Cmd::Devices);
-                    later(&own, 3500, Cmd::Devices);
+                    later(&own, 0, Cmd::Devices);
                 }
                 Cmd::Hotspot(on) => {
                     set_hotspot(on);
@@ -489,6 +499,12 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             net.scanning = pending.is_some();
             if devices {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                if let Some((addr, want)) = bt_target {
+                    if net.devices.iter().any(|d| d.address == addr && d.connected == want) {
+                        net.bt_busy = None;
+                        bt_target = None;
+                    }
+                }
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
