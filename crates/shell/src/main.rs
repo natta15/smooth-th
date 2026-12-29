@@ -55,13 +55,8 @@ fn main() {
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let look = util::system_look();
-    let lang = smooth_core::config::Config::load(&util::data_dir().join("config.toml")).general.language;
-    smooth_core::i18n::set(match lang {
-        smooth_core::config::Lang::Auto => look.locale,
-        smooth_core::config::Lang::En => smooth_core::i18n::Locale::En,
-        smooth_core::config::Lang::Pl => smooth_core::i18n::Locale::Pl,
-        smooth_core::config::Lang::Th => smooth_core::i18n::Locale::Th,
-    });
+    let cfg_lang = smooth_core::config::Config::load(&util::data_dir().join("config.toml")).general.language;
+    smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg_lang, look.language));
     match first {
         "" if install::is_installer_name(&std::env::current_exe().unwrap_or_default()) => end(install::install_prompt()),
         "" | "--try" | "--installed" => run(first == "--try", first == "--installed"),
@@ -73,7 +68,6 @@ fn main() {
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
-        taskbar::PLACE => taskbar::place(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
