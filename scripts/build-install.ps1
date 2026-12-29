@@ -20,16 +20,21 @@ if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
     throw "Could not read workspace version from Cargo.toml"
 }
 
-$tc = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib"
+$cargoHome = if ($env:CARGO_HOME -and (Test-Path $env:CARGO_HOME)) { $env:CARGO_HOME } elseif (Test-Path "D:\Rust\.cargo") { "D:\Rust\.cargo" } else { "$env:USERPROFILE\.cargo" }
+$rustupHome = if ($env:RUSTUP_HOME -and (Test-Path $env:RUSTUP_HOME)) { $env:RUSTUP_HOME } elseif (Test-Path "D:\Rust\.rustup") { "D:\Rust\.rustup" } else { "$env:USERPROFILE\.rustup" }
+$env:CARGO_HOME = $cargoHome
+$env:RUSTUP_HOME = $rustupHome
+$tc = "$rustupHome\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib"
 $bin = "$tc\x86_64-pc-windows-gnu\bin"
 $gnullvmSc = "$tc\x86_64-pc-windows-gnullvm\lib\self-contained"
-$wrapper = "$env:USERPROFILE\.cargo\bin\gnullvm-lld.cmd"
+$wrapper = "$cargoHome\bin\gnullvm-lld.cmd"
 if (Test-Path $wrapper) {
-    $env:PATH = "$env:USERPROFILE\.cargo\bin;$bin;$env:PATH"
+    $env:PATH = "$cargoHome\bin;$bin;$env:PATH"
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER = $wrapper
     $env:RUSTFLAGS = "-Dwarnings -C linker-flavor=ld.lld -C link-arg=-L$gnullvmSc"
     $target = "x86_64-pc-windows-gnullvm"
 } else {
+    $env:PATH = "$cargoHome\bin;$env:PATH"
     $env:RUSTFLAGS = "-Dwarnings"
     $target = ""
 }
