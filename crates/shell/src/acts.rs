@@ -460,10 +460,6 @@ impl App {
                 keys::switch_input_language();
                 self.later(Tick::InputLang, 100);
             }
-            Act::ShowDesktop => {
-                self.close(false);
-                keys::show_desktop();
-            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

@@ -591,7 +591,7 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
-        assert_eq!(Config::parse("[general]\nlanguage = \"th\"\n").general.language, Lang::Th);
+        assert_eq!(Config::parse("[general]\nlanguage = \"th\"\n").general.language, "th");
         assert!(Config::default().bar.task_view);
         assert!(!Config::parse("[bar]\ntask_view = false\n").bar.task_view);
         assert!(Config::default().general.show_seconds);

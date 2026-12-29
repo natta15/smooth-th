@@ -1,5 +1,4 @@
 //! Small helpers shared by the other modules.
-use smooth_core::i18n::Locale;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;

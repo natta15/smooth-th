@@ -265,6 +265,10 @@ pub fn timer(text: &str) -> Option<i64> {
         length(&[words(), vec![w]].concat(), long)
     })
 }
+fn is_thai_mark(c: char) -> bool {
+    matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')
+}
+
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     length(&words(), &narrow(text))

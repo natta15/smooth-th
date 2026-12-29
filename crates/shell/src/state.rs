@@ -211,7 +211,6 @@ pub enum Act {
     SwitchDesktop(usize),
     CloseDesktop(usize),
     SwitchInputLang,
-    ShowDesktop,
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
