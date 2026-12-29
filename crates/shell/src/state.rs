@@ -214,6 +214,8 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    BluetoothConnect(u64, String, bool),
+    BluetoothDisconnect(u64, String),
     Hotspot(bool),
     Connect(String, bool),
     Disconnect,

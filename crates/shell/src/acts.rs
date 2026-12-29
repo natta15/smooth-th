@@ -284,6 +284,16 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::BluetoothConnect(addr, name, le) => {
+                self.st.net.bt_busy = Some(addr);
+                let _ = self.to.net.send(net::Cmd::BluetoothConnect(addr, name, le));
+                self.dirty |= topic::NET;
+            }
+            Act::BluetoothDisconnect(addr, name) => {
+                self.st.net.bt_busy = Some(addr);
+                let _ = self.to.net.send(net::Cmd::BluetoothDisconnect(addr, name));
+                self.dirty |= topic::NET;
+            }
             Act::Hotspot(on) => {
                 if self.st.net.hotspot.is_none() {
                     self.expect();

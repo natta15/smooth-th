@@ -587,3 +587,6 @@ Hide per screen = แยกการซ่อนตามหน้าจอ
 Choose auto-hide separately for each monitor = เลือกการซ่อนอัตโนมัติแยกทีละจอมอนิเตอร์
 Connect another monitor to set auto-hide separately here. = เมื่อเชื่อมต่อจอมอนิเตอร์เพิ่ม จะแสดงรายการให้ตั้งค่าการซ่อนแยกที่นี่
 Touch the edge of the screen to bring it back = แตะขอบหน้าจอเพื่อเรียกแถบกลับมา
+Disconnect = ตัดการเชื่อมต่อ
+Connecting… = กำลังเชื่อมต่อ…
+Disconnecting… = กำลังตัดการเชื่อมต่อ…

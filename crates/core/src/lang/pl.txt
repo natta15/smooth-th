@@ -582,3 +582,6 @@ Hide per screen = Ukrywaj osobno na ekranach
 Choose auto-hide separately for each monitor = Ustaw ukrywanie osobno dla każdego monitora
 Connect another monitor to set auto-hide separately here. = Podłącz kolejny monitor, aby ustawić tu ukrywanie osobno.
 Touch the edge of the screen to bring it back = Dotknij krawędzi ekranu, by wrócił
+Disconnect = Rozłącz
+Connecting… = Łączenie…
+Disconnecting… = Rozłączanie…

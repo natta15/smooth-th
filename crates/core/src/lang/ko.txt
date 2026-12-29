@@ -584,3 +584,6 @@ Hide per screen = Hide per screen
 Choose auto-hide separately for each monitor = Choose auto-hide separately for each monitor
 Connect another monitor to set auto-hide separately here. = Connect another monitor to set auto-hide separately here.
 Touch the edge of the screen to bring it back = Touch the edge of the screen to bring it back
+Disconnect = Disconnect
+Connecting… = Connecting…
+Disconnecting… = Disconnecting…

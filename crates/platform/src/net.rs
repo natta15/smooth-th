@@ -26,8 +26,10 @@ pub struct Wifi {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
     pub name: String,
+    pub address: u64,
     pub connected: bool,
     pub battery: Option<u8>,
+    pub le: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -49,6 +51,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Bluetooth address currently connecting or disconnecting.
+    pub bt_busy: Option<u64>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -60,6 +64,9 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    BluetoothConnect(u64, String, bool),
+    BluetoothDisconnect(u64, String),
+    BluetoothDone(u64),
     Hotspot(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
@@ -312,22 +319,30 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+    let ask = |selector: Result<HSTRING>, le: bool| -> Result<Vec<Bluetooth>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), ADDRESS.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let p = d.Properties().ok()?;
+                let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                let addr = p.Lookup(ADDRESS).ok().and_then(|v| v.cast::<windows::Foundation::IReference<HSTRING>>().ok()?.Value().ok()).map(|s| crate::bt::parse_address(&s.to_string())).unwrap_or(0);
+                Some(Bluetooth { name: d.Name().ok()?.to_string(), address: addr, connected: on, battery: None, le })
             })
             .collect())
     };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
+    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true), false).unwrap_or_default();
+    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true), true).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
+            Some(o) => {
+                o.connected |= d.connected;
+                if o.address == 0 {
+                    o.address = d.address;
+                }
+            }
             None => out.push(d),
         }
     }
@@ -391,6 +406,30 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::BluetoothConnect(addr, name, le) => {
+                    net.bt_busy = Some(addr);
+                    let send = own.clone();
+                    std::thread::spawn(move || {
+                        let _ = crate::bt::connect(addr, &name, le);
+                        let _ = send.send(Cmd::BluetoothDone(addr));
+                    });
+                }
+                Cmd::BluetoothDisconnect(addr, name) => {
+                    net.bt_busy = Some(addr);
+                    let send = own.clone();
+                    std::thread::spawn(move || {
+                        let _ = crate::bt::disconnect(addr, &name);
+                        let _ = send.send(Cmd::BluetoothDone(addr));
+                    });
+                }
+                Cmd::BluetoothDone(addr) => {
+                    if net.bt_busy == Some(addr) {
+                        net.bt_busy = None;
+                    }
+                    later(&own, 500, Cmd::Devices);
+                    later(&own, 1800, Cmd::Devices);
+                    later(&own, 3500, Cmd::Devices);
+                }
                 Cmd::Hotspot(on) => {
                     set_hotspot(on);
                     later(&own, 1200, Cmd::Refresh);

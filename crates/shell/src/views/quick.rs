@@ -336,7 +336,7 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        ui.out.body = Some((a, st.net.devices.len() as f32 * 52.0));
     }
 }
 
@@ -437,14 +437,58 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
-                r.cut_left(12.0);
-                if let Some(b) = d.battery {
-                    ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
+                let busy = st.net.bt_busy == Some(d.address) && d.address != 0;
+                let r = a.cut_top(52.0).inset(4.0, 2.0);
+                let act = if busy || d.address == 0 {
+                    None
+                } else if d.connected {
+                    Some(Act::BluetoothDisconnect(d.address, d.name.clone()))
+                } else {
+                    Some(Act::BluetoothConnect(d.address, d.name.clone(), d.le))
+                };
+                if let Some(a_row) = act.clone() {
+                    ui.spot(r, &d.name, 12.0, a_row).role = Role::Radio(d.connected);
                 }
-                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                let mut inner = r.inset(10.0, 0.0);
+                ui.p.icon(g::BLUETOOTH, inner.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+                inner.cut_left(10.0);
+                let btn_label = if busy {
+                    if d.connected {
+                        tr("Disconnecting…")
+                    } else {
+                        tr("Connecting…")
+                    }
+                } else if d.connected {
+                    tr("Disconnect")
+                } else {
+                    tr("Connect")
+                };
+                let btn_w = (ui.p.measure(btn_label, 12.0, 600).ceil() + 20.0).clamp(72.0, 126.0);
+                let btn_r = inner.cut_right(btn_w).center(btn_w, 28.0);
+                if let Some(a_btn) = act {
+                    ui.button(btn_r, None, btn_label, if d.connected { Kind::Normal } else { Kind::Primary }, a_btn);
+                } else {
+                    ui.p.fill(btn_r, 8.0, c.card);
+                    ui.center(btn_label, btn_r, 12.0, 600, c.dim);
+                }
+                inner.cut_right(8.0);
+                if let Some(b) = d.battery {
+                    ui.right(&smooth_core::i18n::percent(b), inner.cut_right(38.0), 12.0, 600, c.dim);
+                    inner.cut_right(4.0);
+                }
+                ui.text(&d.name, rect(inner.x, inner.y + 5.0, inner.w, 20.0), 13.0, 600, c.text);
+                let sub = if busy {
+                    if d.connected {
+                        tr("Disconnecting…")
+                    } else {
+                        tr("Connecting…")
+                    }
+                } else if d.connected {
+                    tr("Connected")
+                } else {
+                    tr("Paired")
+                };
+                ui.text(sub, rect(inner.x, inner.y + 24.0, inner.w, 16.0), 11.5, 400, if d.connected { c.accent } else { c.dim });
             }
         }
         Quick::Sound => {
