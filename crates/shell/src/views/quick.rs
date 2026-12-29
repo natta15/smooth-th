@@ -215,7 +215,16 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
-        slider_percent(ui, a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor), false);
+        let mut bright = a.cut_top(38.0);
+        if st.screens.len() > 1 {
+            let button = bright.cut_right(38.0);
+            bright.cut_right(6.0);
+            let label = tr("All displays");
+            let toggle = ui.icon_button(button, if st.screens_open { g::UP } else { g::DOWN }, label, Act::BrightnessAll);
+            toggle.role = Role::Toggle(st.screens_open);
+            toggle.tip = Some(label.into());
+        }
+        slider_percent(ui, bright, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor), false);
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
@@ -230,9 +239,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
+    // Use the tile area so the sliders and the tray stay under the pointer.
     let mut tiles = a.cut_top(152.0);
-    if st.mixer {
+    if st.screens_open && st.screens.len() > 1 {
+        ui.text(tr("All displays"), tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        tiles.cut_bottom(12.0);
+        ui.out.body = Some((tiles, screens_height(st)));
+    } else if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
         ui.out.body = Some((tiles, session_height(st)));
@@ -517,8 +530,48 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
+        Quick::Main if st.screens_open && st.screens.len() > 1 => screen_sliders(ui, a),
         Quick::Main if st.mixer => sessions(ui, a),
         _ => {}
+    }
+}
+
+fn screens_height(st: &State) -> f32 {
+    st.screens.len().max(1) as f32 * 56.0
+}
+
+fn screen_sliders(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut shown = Vec::with_capacity(st.screens.len());
+    for (i, m) in st.monitors.iter().enumerate() {
+        if let Some(s) = st.screens.iter().find(|s| s.monitor == m.id) {
+            let label = if m.primary { tr("Screen {} (main)") } else { tr("Screen {}") }.replace("{}", &(i + 1).to_string());
+            shown.push((s.monitor, s.level, label));
+        }
+    }
+    for s in &st.screens {
+        if !shown.iter().any(|(id, _, _)| *id == s.monitor) {
+            let label = tr("Screen {}").replace("{}", &(shown.len() + 1).to_string());
+            shown.push((s.monitor, s.level, label));
+        }
+    }
+    for (monitor, level, name) in shown {
+        let mut r = a.cut_top(56.0).inset(4.0, 2.0);
+        let i = r.cut_left(32.0).center(30.0, 30.0);
+        ui.p.icon(g::SUN, i, 18.0, if monitor == ui.ctx.monitor { c.accent } else { c.dim });
+        r.cut_left(12.0);
+        let mut top = r.cut_top(24.0);
+        ui.right(&percent(level), top.cut_right(56.0), 11.5, 600, c.dim);
+        ui.text(&name, top, 12.5, 600, c.text);
+        let line = r.cut_top(18.0);
+        let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
+        ui.p.fill(b, 3.0, c.track);
+        ui.p.fill(rect(b.x, b.y, (b.w * level).max(6.0), 6.0), 3.0, c.accent);
+        ui.p.circle(b.x + 6.0 + (b.w - 12.0) * level, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
+        let spot = ui.spot(line, &name, 0.0, Act::Slide(Slide::Brightness(monitor)));
+        spot.role = Role::Slider;
+        spot.glow = None;
+        spot.value = level;
     }
 }
 

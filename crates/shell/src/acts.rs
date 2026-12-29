@@ -328,8 +328,19 @@ impl App {
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
+                if self.st.mixer {
+                    self.st.screens_open = false;
+                }
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
                 self.dirty |= topic::SOUND;
+            }
+            Act::BrightnessAll => {
+                self.st.screens_open ^= true;
+                if self.st.screens_open && self.st.mixer {
+                    self.st.mixer = false;
+                    let _ = self.to.audio.send(audio::Cmd::Watch(false));
+                }
+                self.dirty |= topic::VIEW;
             }
             Act::Mute => {
                 self.st.sound.muted ^= true;
