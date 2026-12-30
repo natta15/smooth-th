@@ -169,7 +169,14 @@ impl App {
 
             Act::Tab(t) => {
                 self.set_field(None);
+                self.st.todo_edit = None;
                 self.st.tab = t;
+                let name = match t {
+                    Tab::Stash => "stash",
+                    Tab::Todo => "todo",
+                    Tab::Notes => "notes",
+                };
+                self.set(|c| c.home.tab = name.into());
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
@@ -190,15 +197,38 @@ impl App {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
-            Act::TodoDone(i) => {
-                if let Some(t) = self.st.todos.get_mut(i) {
-                    t.done ^= true;
+            Act::TodoCopy(i) => {
+                if let Some(text) = self.st.todos.get(i).map(|t| t.text.clone()) {
+                    if self.copy(&text) {
+                        self.say(tr("Copied"), &text);
+                    }
                 }
-                self.todos_changed();
+            }
+            Act::TodoEdit(i) => {
+                if let Some(text) = self.st.todos.get(i).map(|t| t.text.clone()) {
+                    self.st.todo_edit = Some(i);
+                    self.st.drafts.insert(Field::Todo, TextBox::new(&text));
+                    self.set_field(Some(Field::Todo));
+                    self.dirty |= topic::EDIT | topic::LISTS;
+                }
+            }
+            Act::TodoEditCancel => {
+                self.st.todo_edit = None;
+                self.st.drafts.insert(Field::Todo, TextBox::default());
+                self.set_field(None);
+                self.dirty |= topic::EDIT | topic::LISTS;
             }
             Act::TodoDelete(i) => {
                 if i < self.st.todos.len() {
                     self.st.todos.remove(i);
+                    self.st.todo_edit = match self.st.todo_edit {
+                        Some(e) if e == i => {
+                            self.st.drafts.insert(Field::Todo, TextBox::default());
+                            None
+                        }
+                        Some(e) if e > i => Some(e - 1),
+                        other => other,
+                    };
                 }
                 self.todos_changed();
             }
@@ -242,6 +272,8 @@ impl App {
             }
             Act::Month => {
                 self.st.month ^= true;
+                let on = self.st.month;
+                self.set(|c| c.home.month = on);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -609,6 +641,18 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Todo if self.st.todo_edit.is_some() => {
+                if text.is_empty() {
+                    return;
+                }
+                if let Some(i) = self.st.todo_edit.take() {
+                    if let Some(t) = self.st.todos.get_mut(i) {
+                        t.text = text;
+                        self.todos_changed();
+                    }
+                }
+                clear(self);
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

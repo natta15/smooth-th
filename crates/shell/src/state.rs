@@ -191,7 +191,9 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
-    TodoDone(usize),
+    TodoCopy(usize),
+    TodoEdit(usize),
+    TodoEditCancel,
     TodoDelete(usize),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
@@ -432,6 +434,7 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub todo_edit: Option<usize>,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -459,6 +462,12 @@ impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
+        let tab = match cfg.home.tab.as_str() {
+            "todo" => Tab::Todo,
+            "notes" => Tab::Notes,
+            _ => Tab::Stash,
+        };
+        let month = cfg.home.month;
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
@@ -520,9 +529,10 @@ impl State {
             input_lang: Default::default(),
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab,
+            todo_edit: None,
             day: Date::of(now),
-            month: false,
+            month,
             drafts: Default::default(),
             field: None,
             results: vec![],

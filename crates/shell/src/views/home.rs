@@ -99,7 +99,7 @@ pub fn draw(ui: &mut Ui) {
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Todo => (tr("To do"), st.todos.len()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -110,7 +110,14 @@ pub fn draw(ui: &mut Ui) {
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
         if on == Tab::Todo {
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+            let mut row = list.cut_bottom(36.0);
+            if st.todo_edit.is_some() {
+                ui.icon_button(row.cut_right(32.0).center(28.0, 28.0), g::CLOSE, tr("Cancel"), Act::TodoEditCancel);
+                row.cut_right(4.0);
+                ui.field(row, Field::Todo, tr("Edit"), Some(g::EDIT), 13.0);
+            } else {
+                ui.field(row, Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+            }
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
@@ -324,19 +331,15 @@ pub fn body(ui: &mut Ui) {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
-                s.role = Role::Toggle(t.done);
-                r.cut_left(8.0);
-                let b = r.cut_left(20.0).center(18.0, 18.0);
-                if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
-                } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.faint);
+                if st.todo_edit == Some(i) {
+                    ui.p.fill(hit, 10.0, c.card);
                 }
+                ui.spot(hit, &format!("{}: {}", tr("Copy"), t.text), 10.0, Act::TodoCopy(i));
                 r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
-                ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+                ui.icon_button(r.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+                ui.icon_button(r.cut_right(26.0).center(24.0, 24.0), g::EDIT, tr("Edit"), Act::TodoEdit(i));
+                ui.icon_button(r.cut_right(26.0).center(24.0, 24.0), g::COPY, tr("Copy"), Act::TodoCopy(i));
+                ui.text(&t.text, r, 13.0, 400, c.text);
             }
         }
         Tab::Notes => {
