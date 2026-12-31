@@ -10,11 +10,13 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use windows::core::{w, Error, HSTRING};
+use windows::core::{w, Error, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows::Win32::UI::Controls::{TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TDCBF_NO_BUTTON, TDCBF_YES_BUTTON, TDF_VERIFICATION_FLAG_CHECKED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Done = windows::core::Result<()>;
@@ -184,13 +186,40 @@ pub fn is_installer_name(path: &Path) -> bool {
 }
 /// Interactive confirmation when the user double-clicks a standalone installer copy.
 pub fn install_prompt() -> Done {
-    let title = format!("{} {}", APP, env!("CARGO_PKG_VERSION"));
-    let body = format!("{}\n\n{}", tr("Install Smooth {} on this computer?").replace("{}", env!("CARGO_PKG_VERSION")), tr("Copies Smooth to your programs, adds shortcuts and starts with Windows"),);
-    let ok = unsafe { MessageBoxW(None, &HSTRING::from(body), &HSTRING::from(title), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) };
-    if ok != IDYES {
-        return Ok(());
-    }
-    install()
+    let title = HSTRING::from(format!("{} {}", APP, env!("CARGO_PKG_VERSION")));
+    let header = HSTRING::from(tr("Install Smooth {} on this computer?").replace("{}", env!("CARGO_PKG_VERSION")));
+    let content = HSTRING::from(tr("Copies Smooth to your programs, adds shortcuts and starts with Windows"));
+    let verify = HSTRING::from(tr("Create a desktop shortcut"));
+    let cfg = TASKDIALOGCONFIG {
+        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
+        hInstance: unsafe { GetModuleHandleW(None).unwrap_or_default().into() },
+        dwFlags: TDF_VERIFICATION_FLAG_CHECKED,
+        dwCommonButtons: TDCBF_YES_BUTTON | TDCBF_NO_BUTTON,
+        pszWindowTitle: PCWSTR(title.as_ptr()),
+        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(std::ptr::without_provenance(1)) },
+        pszMainInstruction: PCWSTR(header.as_ptr()),
+        pszContent: PCWSTR(content.as_ptr()),
+        pszVerificationText: PCWSTR(verify.as_ptr()),
+        ..Default::default()
+    };
+    let mut button = 0i32;
+    let mut checked = BOOL(0);
+    let shown = unsafe { TaskDialogIndirect(&cfg, Some(&mut button), None, Some(&mut checked)) };
+    let desktop = if shown.is_ok() {
+        if button != IDYES.0 {
+            return Ok(());
+        }
+        checked.as_bool()
+    } else {
+        // Fallback when Common Controls v6 manifest is not active.
+        let body = format!("{header}\n\n{content}");
+        let ok = unsafe { MessageBoxW(None, &HSTRING::from(body), &title, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) };
+        if ok != IDYES {
+            return Ok(());
+        }
+        unsafe { MessageBoxW(None, &verify, &title, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
+    };
+    install_with(desktop)
 }
 /// Launch a detached copy of this executable with a single CLI flag (`--install` or `--uninstall`).
 pub fn run_self(flag: &str) -> Done {
@@ -213,7 +242,7 @@ fn stop(file: &Path) -> Done {
 }
 
 /// Copy this program to the user's programs, with shortcuts, autostart and an entry in Installed apps.
-pub fn install() -> Done {
+pub fn install_with(desktop: bool) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
@@ -225,7 +254,11 @@ pub fn install() -> Done {
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
-    let _ = apps::write_link(&desktop_shortcut(), &path, "", tr("A shell for Windows 11"));
+    if desktop {
+        let _ = apps::write_link(&desktop_shortcut(), &path, "", tr("A shell for Windows 11"));
+    } else {
+        let _ = std::fs::remove_file(desktop_shortcut());
+    }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),

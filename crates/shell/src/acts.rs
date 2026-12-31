@@ -455,7 +455,7 @@ impl App {
                     self.set(|c| c.general.welcomed = true);
                 }
                 self.save();
-                if let Err(e) = crate::install::run_self("--install") {
+                if let Err(e) = crate::install::run_self("--install-prompt") {
                     self.say(tr("That did not work"), &e.message());
                 }
             }
